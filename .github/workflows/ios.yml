@@ -43,6 +43,8 @@ jobs:
           sudo xcode-select -s "$XCODE"
           rustup toolchain install 1.101.0 --profile minimal && rustup default 1.101.0
           brew install xcodegen
+          # Симулятор просыпается долго, пусть делает это параллельно со сборкой.
+          nohup xcrun simctl boot "iPhone 17" > /dev/null 2>&1 &
       - uses: actions/cache@v6
         with:
           path: |
@@ -86,7 +88,14 @@ jobs:
       - name: Достать снимки
         if: ${{ !cancelled() }}
         working-directory: ios
-        run: xcrun xcresulttool export attachments --path Shtil.xcresult --output-path screens || true
+        run: |
+          xcrun xcresulttool export attachments --path Shtil.xcresult --output-path screens || true
+          python3 screens.py
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          path: ios/screens.html
+          archive: false
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:

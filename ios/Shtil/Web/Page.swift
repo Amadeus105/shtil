@@ -270,8 +270,12 @@ extension Page: WKUIDelegate {
     }
 
     /// Долгое нажатие на ссылку: страница поверх страницы.
-    func webView(_ webView: WKWebView, contextMenuConfigurationForElement element: WKContextMenuElementInfo) async -> UIContextMenuConfiguration? {
-        guard let url = element.linkURL, let model, ["http", "https"].contains(url.scheme ?? "") else { return nil }
+    func webView(_ webView: WKWebView, contextMenuConfigurationForElement element: WKContextMenuElementInfo, completionHandler: @escaping @MainActor (UIContextMenuConfiguration?) -> Void) {
+        completionHandler(glance(element.linkURL))
+    }
+
+    private func glance(_ link: URL?) -> UIContextMenuConfiguration? {
+        guard let url = link, let model, ["http", "https"].contains(url.scheme ?? "") else { return nil }
         let store = webView.configuration.websiteDataStore
         return UIContextMenuConfiguration(identifier: url as NSURL) {
             GlanceController(url: url, store: store, model: model)

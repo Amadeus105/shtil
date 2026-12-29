@@ -9,3 +9,4 @@ ios/*.xcresult
 ios/screens/
 ios/TestPages/lists/
 .claude/
+ios/screens.html
