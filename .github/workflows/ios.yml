@@ -1,4 +1,4 @@
-name: Штиль
+name: Super
 
 on:
   push:
@@ -65,11 +65,11 @@ jobs:
             -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO | tee build.log | grep -E 'error:|warning:|BUILD' || { grep -E 'error:' build.log; exit 1; }
           mkdir -p out/Payload
           cp -R build/Build/Products/Release-iphoneos/Shtil.app out/Payload/
-          (cd out && zip -qry Shtil.ipa Payload && rm -rf Payload)
+          (cd out && zip -qry Super.ipa Payload && rm -rf Payload)
       - uses: actions/upload-artifact@v7
         with:
-          name: Shtil-ipa
-          path: ios/out/Shtil.ipa
+          name: Super-ipa
+          path: ios/out/Super.ipa
           if-no-files-found: error
       - name: Тестовый сервер
         working-directory: ios/TestPages

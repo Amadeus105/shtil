@@ -240,7 +240,7 @@ extension Page: WKDownloadDelegate {
 
     func downloadDidFinish(_ download: WKDownload) {
         let file = files.removeValue(forKey: ObjectIdentifier(download))
-        model?.toast = Toast(text: "«\(file?.lastPathComponent ?? "Файл")» лежит в «Файлах», папка «Штиль»")
+        model?.toast = Toast(text: "«\(file?.lastPathComponent ?? "Файл")» лежит в «Файлах», папка «Super»")
     }
 
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {

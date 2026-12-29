@@ -1,5 +1,5 @@
 // Небольшой список в формате EasyList для ненастоящих сайтов прототипа.
-export default `! Штиль: учебный список
+export default `! Super: учебный список
 ||reklama.example^$third-party
 ||schetchik.example^
 ||bannery.example^$image,subdocument

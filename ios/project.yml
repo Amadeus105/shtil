@@ -24,7 +24,7 @@ targets:
     info:
       path: Shtil/Info.plist
       properties:
-        CFBundleDisplayName: Штиль
+        CFBundleDisplayName: Super
         CFBundleDevelopmentRegion: ru
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
