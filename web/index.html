@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Штиль: прототип браузера</title>
+<meta name="claude:search" content="Кликабельный прототип мобильного браузера для iPhone в духе Zen и Arc. Можно листать вкладки свайпом по адресной строке, открывать боковую панель с пространствами, список вкладок, быстрый просмотр ссылок и смотреть, как блокируется реклама. Спокойный вид: страница-карточка на цветной воде, морской горизонт на стартовом экране. Сайты внутри ненастоящие.">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Штиль">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main id="stage">
+  <section id="notes">
+    <h1>Штиль</h1>
+    <p>Прототип браузера для iPhone. Вкладками, поиском и блокировкой рекламы управляет ядро на Rust, сайты внутри ненастоящие.</p>
+    <dl>
+      <dt>Свайп по адресу вбок</dt><dd>следующая вкладка</dd>
+      <dt>Свайп по адресу вверх</dt><dd>все вкладки</dd>
+      <dt>Свайп страницы вправо</dt><dd>панель с пространствами</dd>
+      <dt>Долгое нажатие на ссылку</dt><dd>быстрый просмотр</dd>
+      <dt>Прокрутка вниз</dt><dd>панель сжимается</dd>
+    </dl>
+  </section>
+  <div id="phone" data-open="">
+    <aside id="side" aria-label="Пространства и вкладки"></aside>
+    <div id="front">
+      <div id="pages"></div>
+      <nav id="bar" aria-label="Управление"></nav>
+      <button id="cover" data-act="shut" aria-label="Закрыть панель" tabindex="-1"></button>
+    </div>
+    <section id="deck" aria-label="Все вкладки"></section>
+    <section id="search" aria-label="Поиск">
+      <form id="ask" autocomplete="off"><label class="field"><span id="ask-icon"></span><input id="q" type="text" inputmode="web-search" enterkeyhint="go" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Поиск или адрес" aria-label="Поиск или адрес"></label><button type="button" class="text" data-act="shut">Отмена</button></form>
+      <div id="hints"></div>
+    </section>
+    <section id="glance" aria-label="Быстрый просмотр"></section>
+    <div id="veil" data-act="shut"></div>
+    <section id="sheet" role="dialog" aria-modal="true"></section>
+    <div id="toast" role="status"></div>
+  </div>
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>

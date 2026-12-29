@@ -1,0 +1,4 @@
+module ShtilCore {
+    header "shtil.h"
+    export *
+}

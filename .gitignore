@@ -1,0 +1,11 @@
+target/
+ios/Frameworks/
+ios/Shtil.xcodeproj/
+ios/Shtil/Info.plist
+ios/build*/
+ios/out/
+ios/*.log
+ios/*.xcresult
+ios/screens/
+ios/TestPages/lists/
+.claude/

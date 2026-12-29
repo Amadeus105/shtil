@@ -1,0 +1,73 @@
+name: Shtil
+options:
+  deploymentTarget:
+    iOS: "18.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    TARGETED_DEVICE_FAMILY: "1"
+    DEVELOPMENT_LANGUAGE: ru
+targets:
+  Shtil:
+    type: application
+    platform: iOS
+    sources: [Shtil]
+    dependencies:
+      - framework: Frameworks/ShtilCore.xcframework
+        embed: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.shtil.browser
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+    info:
+      path: Shtil/Info.plist
+      properties:
+        CFBundleDisplayName: Штиль
+        CFBundleDevelopmentRegion: ru
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        UILaunchScreen: {}
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        ITSAppUsesNonExemptEncryption: false
+        # Браузеру нужны и сайты без https. На запросы самого приложения это не влияет.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoadsInWebContent: true
+          NSAllowsLocalNetworking: true
+        NSCameraUsageDescription: Камеру запрашивает открытый сайт, например для видеозвонка.
+        NSMicrophoneUsageDescription: Микрофон запрашивает открытый сайт, например для звонка.
+        NSLocationWhenInUseUsageDescription: Местоположение запрашивает открытый сайт, например карта.
+        NSPhotoLibraryAddUsageDescription: Чтобы сохранять картинки с сайтов в Фото.
+  ShtilTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [ShtilTests]
+    dependencies:
+      - target: Shtil
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.shtil.browser.tests
+        GENERATE_INFOPLIST_FILE: YES
+  ShtilUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [ShtilUITests]
+    dependencies:
+      - target: Shtil
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.shtil.browser.uitests
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  Shtil:
+    build:
+      targets:
+        Shtil: all
+        ShtilTests: [test]
+        ShtilUITests: [test]
+    test:
+      config: Debug
+      targets: [ShtilTests, ShtilUITests]

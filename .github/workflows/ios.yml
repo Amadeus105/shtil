@@ -1,0 +1,97 @@
+name: Штиль
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  core:
+    name: Ядро
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: core
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install 1.101.0 --profile minimal -c clippy -c rustfmt && rustup default 1.101.0
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - run: cargo test --locked
+
+  ios:
+    name: Приложение
+    # Минуты macOS дорогие: не тратим их, если сломано ядро.
+    needs: core
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      XCODE: /Applications/Xcode_26.6.app
+    steps:
+      - uses: actions/checkout@v7
+      - name: Инструменты
+        run: |
+          sudo xcode-select -s "$XCODE"
+          rustup toolchain install 1.101.0 --profile minimal && rustup default 1.101.0
+          brew install xcodegen
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            core/target
+          key: core-ios-${{ hashFiles('core/Cargo.lock', 'core/src/**') }}
+          restore-keys: core-ios-
+      - name: Ядро для iPhone
+        run: sh ios/build-core.sh
+      - name: Проект
+        working-directory: ios
+        run: xcodegen generate
+      - name: Приложение для iPhone без подписи
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild build -project Shtil.xcodeproj -scheme Shtil -configuration Release \
+            -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO | tee build.log | grep -E 'error:|warning:|BUILD' || { grep -E 'error:' build.log; exit 1; }
+          mkdir -p out/Payload
+          cp -R build/Build/Products/Release-iphoneos/Shtil.app out/Payload/
+          (cd out && zip -qry Shtil.ipa Payload && rm -rf Payload)
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Shtil-ipa
+          path: ios/out/Shtil.ipa
+          if-no-files-found: error
+      - name: Тестовый сервер
+        working-directory: ios/TestPages
+        run: |
+          mkdir -p lists
+          curl -fsS --retry 3 -o lists/easylist.txt https://easylist.to/easylist/easylist.txt || true
+          curl -fsS --retry 3 -o lists/ruadlist.txt https://easylist-downloads.adblockplus.org/ruadlist.txt || true
+          nohup python3 -m http.server 8123 --bind 0.0.0.0 > /dev/null 2>&1 &
+      - name: Тесты и снимки экранов
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild test -project Shtil.xcodeproj -scheme Shtil \
+            -destination 'platform=iOS Simulator,name=iPhone 17,OS=latest' \
+            -derivedDataPath build-tests -resultBundlePath Shtil.xcresult | tee test.log | grep -E "error:|Test Case.*(passed|failed|skipped)|TEST"
+      - name: Достать снимки
+        if: ${{ !cancelled() }}
+        working-directory: ios
+        run: xcrun xcresulttool export attachments --path Shtil.xcresult --output-path screens || true
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: screens
+          path: |
+            ios/screens
+            ios/test.log
+            ios/build.log
