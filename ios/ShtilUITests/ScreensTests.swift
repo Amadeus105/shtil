@@ -11,6 +11,10 @@ final class ScreensTests: XCTestCase {
         app.launch()
     }
 
+    override func tearDown() async throws {
+        if (testRun?.totalFailureCount ?? 0) > 0 { shoot("failure") }
+    }
+
     private func shoot(_ name: String) {
         // Анимации должны закончиться.
         Thread.sleep(forTimeInterval: 0.8)
@@ -68,6 +72,40 @@ final class ScreensTests: XCTestCase {
         XCTAssertTrue(app.buttons["Открыть вкладкой"].waitForExistence(timeout: 10))
         Thread.sleep(forTimeInterval: 1.5)
         shoot("8-glance")
+    }
+
+    /// Долгое нажатие на ссылку должно срабатывать каждый раз, в том числе сразу после списка вкладок.
+    func testGlanceIsReliable() {
+        let address = app.buttons["address"]
+        XCTAssertTrue(address.waitForExistence(timeout: 20))
+        address.tap()
+        open("localhost:8123/gory.html")
+        let link = app.webViews.links["Рюкзак на один день"]
+        XCTAssertTrue(link.waitForExistence(timeout: 20))
+        let glance = app.buttons["Открыть вкладкой"]
+        var missed: [String] = []
+
+        func press(_ name: String) {
+            link.press(forDuration: 1.2)
+            if glance.waitForExistence(timeout: 6) {
+                app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.5)).tap()
+                XCTAssertTrue(glance.waitForNonExistence(timeout: 6), "просмотр не закрылся: \(name)")
+            } else {
+                missed.append(name)
+                shoot("missed-\(name)")
+            }
+        }
+
+        for attempt in 1...5 {
+            let from = address.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -260)))
+            XCTAssertTrue(app.buttons["Готово"].waitForExistence(timeout: 5))
+            app.buttons["Готово"].tap()
+            press("deck-\(attempt)")
+            Thread.sleep(forTimeInterval: 1.5)
+            press("rest-\(attempt)")
+        }
+        XCTAssertEqual(missed, [], "нажатие потерялось")
     }
 
     /// После выхода из приложения приватная страница не видна, пока владелец не подтвердит себя.

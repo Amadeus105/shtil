@@ -34,6 +34,8 @@ struct RootView: View {
                             SearchView(replacing: tab).transition(.opacity)
                         }
                     }
+                    // Пока слой гаснет, касания уже должны доставаться странице под ним.
+                    .allowsHitTesting(model.layer != nil)
                     .animation(.easeOut(duration: 0.2), value: model.layer)
                     ToastView()
                 }
