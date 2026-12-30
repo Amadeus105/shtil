@@ -150,6 +150,32 @@ final class ShtilTests: XCTestCase {
         XCTAssertEqual(model.space?.isPrivate, true)
     }
 
+    /// Снимок сразу после загрузки не должен быть пустым: он виден в списке вкладок и при свайпе.
+    func testShotIsNotBlank() async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let model = BrowserModel(folder: folder, live: false)
+        for attempt in 1...5 {
+            model.submit("localhost:8123/ryukzak.html?\(attempt)", replacing: nil)
+            let tab = try XCTUnwrap(model.active?.id)
+            let web = try XCTUnwrap(model.activePage).webView
+            window.addSubview(web)
+            try await wait("снимок \(attempt)") { model.shots[tab] != nil }
+            let shot = try XCTUnwrap(model.shots[tab]?.cgImage)
+            // Шапка страницы тёмно-зелёная, #33564f.
+            var pixel = [UInt8](repeating: 0, count: 4)
+            let context = try XCTUnwrap(CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+            let corner = try XCTUnwrap(shot.cropping(to: CGRect(x: 8, y: 8, width: 4, height: 4)))
+            context.draw(corner, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+            XCTAssertLessThan(pixel[0], 120, "снимок \(attempt) пустой: \(pixel)")
+            XCTAssertGreaterThan(pixel[3], 200, "снимок \(attempt) прозрачный: \(pixel)")
+            web.removeFromSuperview()
+        }
+    }
+
     /// Панель меняет высоту карточки много раз подряд, а страница должна пересчитаться один раз.
     func testPageResizesOnce() async throws {
         let web = WKWebView(frame: .zero)

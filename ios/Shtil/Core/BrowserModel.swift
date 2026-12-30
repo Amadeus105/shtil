@@ -304,7 +304,6 @@ final class BrowserModel {
         // Снимок виден доли секунды или в уменьшенном виде, полный размер только занимал бы память.
         let configuration = WKSnapshotConfiguration()
         configuration.snapshotWidth = NSNumber(value: Double(page.webView.bounds.width) * 2 / 3)
-        configuration.afterScreenUpdates = false
         page.webView.takeSnapshot(with: configuration) { [weak self] image, _ in
             MainActor.assumeIsolated {
                 if let self, let image, self.pages[page.id] === page { self.shots[page.id] = image }
