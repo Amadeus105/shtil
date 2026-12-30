@@ -5,8 +5,9 @@ struct RootView: View {
     /// 0 — страница на месте, 1 — открыта боковая панель.
     @State private var side = 0.0
     @State private var sideStart: Double?
+    @GestureState private var isDragging = false
 
-    private var theme: Theme { Theme(hue: model.space?.hue ?? 200) }
+    private var theme: Theme { Theme.of(model.space?.hue ?? 200) }
     private let peek: CGFloat = 58
 
     var body: some View {
@@ -15,28 +16,42 @@ struct RootView: View {
             let travel = screen.size.width - peek
             ZStack {
                 theme.background.ignoresSafeArea()
-                if side > 0 {
+                if model.isLocked {
+                    LockView()
+                } else {
+                    // Панель собрана заранее, чтобы жест не начинался с задержки.
                     SideView()
                         .padding(.trailing, peek)
+                        .opacity(side > 0 ? 1 : 0)
+                        .allowsHitTesting(side > 0)
+                        .accessibilityHidden(side == 0)
+                    front(travel, screen.safeAreaInsets)
+                    ZStack {
+                        if model.layer == .deck {
+                            DeckView().transition(.opacity)
+                        }
+                        if case .search(let tab) = model.layer {
+                            SearchView(replacing: tab).transition(.opacity)
+                        }
+                    }
+                    .animation(.easeOut(duration: 0.2), value: model.layer)
+                    ToastView()
                 }
-                front(travel)
-                if model.layer == .deck {
-                    DeckView().transition(.opacity)
-                }
-                if case .search(let tab) = model.layer {
-                    SearchView(replacing: tab).transition(.opacity)
-                }
-                ToastView()
             }
         }
         .foregroundStyle(theme.ink)
         .tint(theme.accent)
         .environment(\.theme, theme)
         .animation(.easeInOut(duration: 0.45), value: theme)
-        .animation(.easeOut(duration: 0.2), value: model.layer)
         .preferredColorScheme(model.space?.isPrivate == true ? .dark : nil)
         .onChange(of: model.layer) { _, layer in
             withAnimation(.calm) { side = layer == .side ? 1 : 0 }
+        }
+        .onChange(of: isDragging) { _, now in
+            // Система прервала жест: панель не должна застрять на полпути.
+            guard !now, sideStart != nil else { return }
+            sideStart = nil
+            withAnimation(.calm) { side = model.layer == .side ? 1 : 0 }
         }
         .sheet(item: $model.sheet) { kind in
             SheetView(kind: kind)
@@ -47,13 +62,16 @@ struct RootView: View {
         }
     }
 
-    private func front(_ travel: CGFloat) -> some View {
-        FrontView()
-            .background { theme.background.ignoresSafeArea() }
+    /// Карточка занимает весь экран и сама отступает от краёв: так её можно обрезать без маски,
+    /// которую iPhone пересчитывал бы на каждом кадре прокрутки.
+    private func front(_ travel: CGFloat, _ insets: EdgeInsets) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 40 * side, style: .continuous)
+        return FrontView()
+            .padding(insets)
+            .background(theme.background)
             .overlay {
                 if side > 0 {
                     Color.black.opacity(0.001)
-                        .ignoresSafeArea()
                         .onTapGesture { model.layer = nil }
                         .gesture(sideDrag(travel))
                         .accessibilityLabel("Закрыть панель")
@@ -65,24 +83,29 @@ struct RootView: View {
                 // Если назад идти некуда, левый край открывает панель.
                 if side == 0, model.activePage?.canGoBack != true {
                     Color.black.opacity(0.001)
-                        .frame(width: 18)
-                        .padding(.bottom, 70)
+                        .frame(width: 18 + insets.leading)
+                        .padding(.bottom, 70 + insets.bottom)
                         .gesture(sideDrag(travel))
                         .accessibilityHidden(true)
                 }
             }
-            .mask { RoundedRectangle(cornerRadius: 40 * side, style: .continuous).ignoresSafeArea() }
-            .shadow(color: .black.opacity(0.25 * side), radius: 24)
+            .clipShape(shape)
+            .background {
+                if side > 0 { shape.fill(theme.deep).shadow(color: .black.opacity(0.25 * side), radius: 24) }
+            }
             .scaleEffect(1 - 0.06 * side)
             .offset(x: travel * side)
+            .ignoresSafeArea()
     }
 
     private func sideDrag(_ travel: CGFloat) -> some Gesture {
         DragGesture(minimumDistance: 8, coordinateSpace: .global)
+            .updating($isDragging) { _, dragging, _ in dragging = true }
             .onChanged { drag in
-                let start = sideStart ?? side
+                // Первые точки жеста ушли на распознавание: вычитаем их, чтобы панель не прыгала.
+                let start = sideStart ?? side - drag.translation.width / travel
                 sideStart = start
-                side = min(1, max(0.001, start + drag.translation.width / travel))
+                follow { side = min(1, max(0.001, start + drag.translation.width / travel)) }
             }
             .onEnded { drag in
                 sideStart = nil

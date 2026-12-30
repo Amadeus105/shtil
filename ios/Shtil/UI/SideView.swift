@@ -5,7 +5,7 @@ struct SideView: View {
     @Environment(\.theme) private var theme
 
     private var selected: Binding<Int> {
-        Binding { model.snapshot.space } set: { model.run("space_go", ["space": $0]) }
+        Binding { model.snapshot.space } set: { if model.layer == .side { model.run("space_go", ["space": $0]) } }
     }
 
     var body: some View {
@@ -26,7 +26,14 @@ struct SideView: View {
             .padding(.top, 8)
             TabView(selection: selected) {
                 ForEach(model.snapshot.spaces) { space in
-                    SpaceList(space: space).tag(space.id)
+                    Group {
+                        if space.isPrivate, model.locked {
+                            Label("Заперто", systemImage: "lock.fill").foregroundStyle(theme.soft)
+                        } else {
+                            SpaceList(space: space)
+                        }
+                    }
+                    .tag(space.id)
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))

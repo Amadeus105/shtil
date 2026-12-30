@@ -83,6 +83,95 @@ final class ShtilTests: XCTestCase {
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.appending(path: "tabs").path), [])
     }
 
+    private func cookies(_ page: Page?) async throws -> String? {
+        try await page?.webView.evaluateJavaScript("document.cookie") as? String
+    }
+
+    func testPrivateTabsDoNotShareCookies() async throws {
+        let model = BrowserModel(folder: folder, live: false)
+        XCTAssertTrue(model.run("space_add", ["name": "Тайна", "icon": "mask", "hue": 300, "private": true]))
+        let ready = { model.activePage?.isLoading == false && model.active?.title == "Рюкзак на один день" }
+
+        model.submit("localhost:8123/ryukzak.html", replacing: nil)
+        try await wait("первая вкладка", until: ready)
+        let first = try XCTUnwrap(model.activePage)
+        _ = try await first.webView.evaluateJavaScript("document.cookie = 'who=first'; true")
+        let own = try await cookies(first)
+        XCTAssertEqual(own, "who=first")
+
+        model.submit("localhost:8123/ryukzak.html?2", replacing: nil)
+        try await wait("вторая вкладка", until: ready)
+        XCTAssertFalse(model.activePage === first)
+        let other = try await cookies(model.activePage)
+        XCTAssertEqual(other, "", "вкладки видят cookies друг друга")
+
+        // Ссылка из первой вкладки продолжает её сеанс, иначе вход на сайте терялся бы.
+        model.open(try XCTUnwrap(URL(string: "\(server)/ryukzak.html?3")), from: first)
+        try await wait("вкладка по ссылке", until: ready)
+        XCTAssertFalse(model.activePage === first)
+        let inherited = try await cookies(model.activePage)
+        XCTAssertEqual(inherited, "who=first")
+    }
+
+    func testPrivateTabsLock() async throws {
+        UserDefaults.standard.removeObject(forKey: "lockPrivate")
+        defer { UserDefaults.standard.removeObject(forKey: "lockPrivate") }
+        var isOwner = false
+        let model = BrowserModel(folder: folder, live: false, owner: { _ in isOwner })
+        model.submit("localhost:8123/gory.html", replacing: nil)
+        model.lock()
+        XCTAssertFalse(model.locked, "обычные вкладки не запираются")
+
+        XCTAssertTrue(model.run("space_add", ["name": "Тайна", "icon": "mask", "hue": 300, "private": true]))
+        model.submit("localhost:8123/ryukzak.html", replacing: nil)
+        model.layer = .deck
+        model.sheet = .page
+        model.lock()
+        XCTAssertTrue(model.isLocked)
+        XCTAssertNil(model.layer)
+        XCTAssertNil(model.sheet)
+
+        await model.unlock()
+        XCTAssertTrue(model.isLocked, "чужой не должен войти")
+        await model.setLocksPrivate(false)
+        XCTAssertTrue(model.locksPrivate, "чужой не должен снять замок")
+
+        model.leavePrivate()
+        XCTAssertFalse(model.isLocked)
+        XCTAssertTrue(model.locked)
+        XCTAssertEqual(model.space?.isPrivate, false)
+
+        let hidden = try XCTUnwrap(model.snapshot.spaces.first { $0.isPrivate })
+        model.run("space_go", ["space": hidden.id])
+        XCTAssertTrue(model.isLocked)
+        isOwner = true
+        await model.unlock()
+        XCTAssertFalse(model.isLocked)
+        XCTAssertEqual(model.space?.isPrivate, true)
+    }
+
+    /// Панель меняет высоту карточки много раз подряд, а страница должна пересчитаться один раз.
+    func testPageResizesOnce() async throws {
+        let web = WKWebView(frame: .zero)
+        let holder = WebContainer.Holder(frame: CGRect(x: 0, y: 0, width: 300, height: 600))
+        holder.hold(web)
+        holder.layoutIfNeeded()
+        XCTAssertEqual(web.frame.height, 600)
+        var heights: Set<CGFloat> = []
+        for height in stride(from: 602.0, through: 628, by: 2) {
+            holder.frame.size.height = height
+            holder.layoutIfNeeded()
+            heights.insert(web.frame.height)
+        }
+        XCTAssertEqual(heights.count, 1)
+        XCTAssertGreaterThanOrEqual(web.frame.height, 628)
+        try await wait("точный размер") { web.frame.height == 628 }
+        holder.frame.size.height = 600
+        holder.layoutIfNeeded()
+        XCTAssertEqual(web.frame.height, 628)
+        try await wait("уменьшение") { web.frame.height == 600 }
+    }
+
     func testReaderFindsTheArticle() async throws {
         let model = BrowserModel(folder: folder, live: false)
         model.submit("localhost:8123/gory.html", replacing: nil)

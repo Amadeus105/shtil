@@ -5,8 +5,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.1.0"
-    CURRENT_PROJECT_VERSION: "1"
+    MARKETING_VERSION: "0.2.0"
+    CURRENT_PROJECT_VERSION: "2"
     TARGETED_DEVICE_FAMILY: "1"
     DEVELOPMENT_LANGUAGE: ru
 targets:
@@ -37,6 +37,9 @@ targets:
         NSAppTransportSecurity:
           NSAllowsArbitraryLoadsInWebContent: true
           NSAllowsLocalNetworking: true
+        # Без этого анимации на iPhone с экраном 120 Гц идут вдвое реже.
+        CADisableMinimumFrameDurationOnPhone: true
+        NSFaceIDUsageDescription: Чтобы приватные вкладки открывали только вы.
         NSCameraUsageDescription: Камеру запрашивает открытый сайт, например для видеозвонка.
         NSMicrophoneUsageDescription: Микрофон запрашивает открытый сайт, например для звонка.
         NSLocationWhenInUseUsageDescription: Местоположение запрашивает открытый сайт, например карта.

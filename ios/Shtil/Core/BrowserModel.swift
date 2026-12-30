@@ -46,14 +46,26 @@ final class BrowserModel {
     private let folder: URL
     @ObservationIgnored private var recent: [Int] = []
     @ObservationIgnored private var saving: Task<Void, Never>?
-    /// Живёт, пока открыта хотя бы одна приватная вкладка, и исчезает вместе с её cookies.
-    @ObservationIgnored private var privateStore: WKWebsiteDataStore?
+    /// У каждой приватной вкладки свои cookies. Они в памяти и исчезают вместе с вкладкой.
+    @ObservationIgnored private var privateStores: [Int: WKWebsiteDataStore] = [:]
+    /// Вкладка, открытая ссылкой из приватной, продолжает её сеанс: иначе вход на сайте терялся бы.
+    @ObservationIgnored private var inherited: WKWebsiteDataStore?
+    /// Файлы пишутся здесь по очереди, чтобы не задерживать экран.
+    private let disk = DispatchQueue(label: "app.shtil.browser.disk", qos: .utility)
+
+    /// Приватные вкладки заперты, пока владелец не подтвердит себя.
+    private(set) var locked = false
+    private(set) var locksPrivate = UserDefaults.standard.object(forKey: "lockPrivate") as? Bool ?? true
+    private let owner: @MainActor (String) async -> Bool
+    @ObservationIgnored private var asking = false
 
     /// Больше живых страниц iPhone держать не станет, остальные засыпают и возвращаются с историей.
     private let livePages = 6
 
-    init(folder: URL = URL.applicationSupportDirectory.appending(path: "Shtil"), live: Bool = true) {
+    init(folder: URL = URL.applicationSupportDirectory.appending(path: "Shtil"), live: Bool = true,
+         owner: @escaping @MainActor (String) async -> Bool = { await Owner.confirm($0) }) {
         self.folder = folder
+        self.owner = owner
         shield = Shield(live: live)
         icons = IconStore(live: live)
         try? FileManager.default.createDirectory(at: statesFolder, withIntermediateDirectories: true)
@@ -87,8 +99,9 @@ final class BrowserModel {
             return nil
         }
         if let view = reply.view, view != snapshot {
+            let old = snapshot
             snapshot = view
-            settle()
+            settle(after: old)
             scheduleSave()
         }
         if !reply.ok, let error = reply.error { toast = Toast(text: error) }
@@ -96,13 +109,17 @@ final class BrowserModel {
     }
 
     /// После каждой перемены: лишние страницы убрать, открытую разбудить.
-    private func settle() {
+    private func settle(after old: Snapshot) {
         let alive = Set(snapshot.spaces.flatMap(\.all).map(\.id))
         for id in Array(pages.keys) where !alive.contains(id) { forget(id) }
-        shots = shots.filter { alive.contains($0.key) }
-        if !snapshot.spaces.contains(where: { $0.isPrivate && !$0.all.isEmpty }) {
-            privateStore = nil
+        if shots.keys.contains(where: { !alive.contains($0) }) { shots = shots.filter { alive.contains($0.key) } }
+        let hidden = Set(snapshot.spaces.filter(\.isPrivate).flatMap(\.all).map(\.id))
+        if let inherited {
+            let known = Set(old.spaces.flatMap(\.all).map(\.id))
+            for id in hidden.subtracting(known) { privateStores[id] = inherited }
         }
+        privateStores = privateStores.filter { hidden.contains($0.key) }
+        if locked, hidden.isEmpty { locked = false }
         if let tab = snapshot.active { wake(tab) }
     }
 
@@ -110,20 +127,33 @@ final class BrowserModel {
         saving?.cancel()
         saving = Task { [weak self] in
             try? await Task.sleep(for: .seconds(1))
-            if !Task.isCancelled { self?.save() }
+            if !Task.isCancelled { self?.save(wait: false) }
         }
     }
 
-    func save() {
+    /// `wait`: дождаться записи. Нужно, когда приложение вот-вот усыпят.
+    func save(wait: Bool = true) {
         guard let data = try? core.call("export"),
               let reply = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let state = reply["data"],
               let output = try? JSONSerialization.data(withJSONObject: state) else { return }
-        try? output.write(to: stateFile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
-        for page in pages.values { keepState(of: page) }
+        write(output, to: stateFile)
+        for page in wait ? Array(pages.values) : [activePage].compactMap({ $0 }) { keepState(of: page) }
         let alive = Set(snapshot.spaces.filter { !$0.isPrivate }.flatMap(\.all).map { String($0.id) })
-        let files = (try? FileManager.default.contentsOfDirectory(at: statesFolder, includingPropertiesForKeys: nil)) ?? []
-        for file in files where !alive.contains(file.lastPathComponent) { try? FileManager.default.removeItem(at: file) }
+        let states = statesFolder
+        disk.async {
+            let files = (try? FileManager.default.contentsOfDirectory(at: states, includingPropertiesForKeys: nil)) ?? []
+            for file in files where !alive.contains(file.lastPathComponent) { try? FileManager.default.removeItem(at: file) }
+        }
+        if wait { disk.sync {} }
+    }
+
+    private func write(_ data: Data, to file: URL) {
+        disk.async { try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication]) }
+    }
+
+    private func erase(_ file: URL) {
+        disk.async { try? FileManager.default.removeItem(at: file) }
     }
 
     // MARK: Пространства и вкладки
@@ -174,7 +204,10 @@ final class BrowserModel {
         return (space?.all ?? []).prefix(6).map { Suggestion(kind: .tab, title: $0.title, url: $0.url, tab: $0.id) }
     }
 
-    func open(_ url: URL, background: Bool = false) {
+    /// `page`: страница, на которой нажали ссылку.
+    func open(_ url: URL, background: Bool = false, from page: Page? = nil) {
+        if let page, isPrivate(page.id) { inherited = page.webView.configuration.websiteDataStore }
+        defer { inherited = nil }
         guard run("open", ["url": url.absoluteString, "background": background]) else { return }
         if background { toast = Toast(text: "Открыто в фоне") }
     }
@@ -204,7 +237,7 @@ final class BrowserModel {
         if let page = pages[tab.id] {
             page.load(link)
         } else {
-            try? FileManager.default.removeItem(at: pageFile(tab.id))
+            erase(pageFile(tab.id))
         }
     }
 
@@ -223,12 +256,10 @@ final class BrowserModel {
         recent.append(tab.id)
         if pages[tab.id] == nil, let link = tab.link {
             let hidden = isPrivate(tab.id)
-            if hidden, privateStore == nil { privateStore = .nonPersistent() }
-            let store = hidden ? privateStore : nil
-            let page = Page(id: tab.id, store: store ?? .default(), model: self)
+            let page = Page(id: tab.id, store: hidden ? privateStore(of: tab.id) : .default(), model: self)
             pages[tab.id] = page
-            let state = try? Data(contentsOf: pageFile(tab.id))
-            page.start(link, state: hidden ? nil : state)
+            let file = pageFile(tab.id)
+            page.start(link, state: hidden ? nil : disk.sync { try? Data(contentsOf: file) })
         }
         let sleepy = recent.filter { pages[$0] != nil }.dropLast(livePages)
         for id in sleepy {
@@ -237,16 +268,24 @@ final class BrowserModel {
         }
     }
 
+    private func privateStore(of tab: Int) -> WKWebsiteDataStore {
+        if let store = privateStores[tab] { return store }
+        let store = WKWebsiteDataStore.nonPersistent()
+        privateStores[tab] = store
+        return store
+    }
+
     private func forget(_ id: Int) {
         let page = pages.removeValue(forKey: id)
         page?.webView.stopLoading()
         recent.removeAll { $0 == id }
-        try? FileManager.default.removeItem(at: pageFile(id))
+        privateStores[id] = nil
+        erase(pageFile(id))
     }
 
     private func keepState(of page: Page) {
         guard !isPrivate(page.id), let state = page.webView.interactionState as? Data else { return }
-        try? state.write(to: pageFile(page.id), options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+        write(state, to: pageFile(page.id))
     }
 
     func committed(_ page: Page, _ url: URL) {
@@ -261,11 +300,61 @@ final class BrowserModel {
 
     func snap() {
         guard let page = activePage, page.webView.window != nil, page.webView.bounds.width > 0 else { return }
-        page.webView.takeSnapshot(with: nil) { [weak self] image, _ in
+        page.isStale = false
+        // Снимок виден доли секунды или в уменьшенном виде, полный размер только занимал бы память.
+        let configuration = WKSnapshotConfiguration()
+        configuration.snapshotWidth = NSNumber(value: Double(page.webView.bounds.width) * 2 / 3)
+        configuration.afterScreenUpdates = false
+        page.webView.takeSnapshot(with: configuration) { [weak self] image, _ in
             MainActor.assumeIsolated {
-                if let image { self?.shots[page.id] = image }
+                if let self, let image, self.pages[page.id] === page { self.shots[page.id] = image }
             }
         }
+    }
+
+    /// iPhone не хватает памяти: снимки других вкладок можно сделать заново.
+    func trim() {
+        shots = shots.filter { $0.key == active?.id }
+    }
+
+    // MARK: Замок
+
+    /// Открыто приватное пространство, но показывать его нельзя.
+    var isLocked: Bool { locked && space?.isPrivate == true }
+
+    /// Человек вышел из приложения.
+    func lock() {
+        guard locksPrivate, snapshot.spaces.contains(where: { $0.isPrivate && !$0.all.isEmpty }) else { return }
+        locked = true
+        guard space?.isPrivate == true else { return }
+        var still = Transaction()
+        still.disablesAnimations = true
+        withTransaction(still) {
+            sheet = nil
+            layer = nil
+        }
+    }
+
+    func unlock() async {
+        guard locked, !asking else { return }
+        asking = true
+        defer { asking = false }
+        if await owner("Открыть приватные вкладки") { locked = false }
+    }
+
+    func leavePrivate() {
+        guard let home = snapshot.spaces.first(where: { !$0.isPrivate }) else { return }
+        run("space_go", ["space": home.id])
+    }
+
+    /// Снять замок может только владелец.
+    func setLocksPrivate(_ on: Bool) async {
+        if !on {
+            guard await owner("Больше не запирать приватные вкладки") else { return }
+            locked = false
+        }
+        locksPrivate = on
+        UserDefaults.standard.set(on, forKey: "lockPrivate")
     }
 
     // MARK: Защита

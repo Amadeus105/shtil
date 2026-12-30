@@ -12,13 +12,11 @@ struct FrontView: View {
     private var compact: Bool { model.activePage?.compact ?? false }
 
     var body: some View {
+        let next = shift == 0 ? nil : model.neighbour(shift > 0 ? -1 : 1)
         VStack(spacing: compact ? 2 : 6) {
             ZStack {
-                if shift > 0, model.neighbour(-1).exists {
-                    preview(model.neighbour(-1).tab).offset(x: shift - step)
-                }
-                if shift < 0, model.neighbour(1).exists {
-                    preview(model.neighbour(1).tab).offset(x: shift + step)
+                if let next, next.exists {
+                    preview(next.tab).offset(x: shift > 0 ? shift - step : shift + step)
                 }
                 current.offset(x: shift)
             }
@@ -48,22 +46,19 @@ struct FrontView: View {
     private func dragged(_ axis: Axis, _ move: CGSize) {
         guard !settling else { return }
         if axis == .horizontal {
-            if shift == 0 { model.snap() }
+            if shift == 0, model.activePage?.isStale == true { model.snap() }
             // За последней вкладкой тянется туго.
             let free = model.neighbour(move.width > 0 ? -1 : 1).exists
-            shift = free ? move.width : move.width / 4
+            follow { shift = free ? move.width : move.width / 4 }
         } else {
-            lift = max(0, -move.height)
+            follow { lift = max(0, -move.height) }
         }
     }
 
     private func released(_ axis: Axis, _ move: CGSize, _ speed: CGSize) {
         guard !settling else { return }
         if axis == .vertical {
-            if lift > 70 || speed.height < -500 {
-                model.snap()
-                model.layer = .deck
-            }
+            if lift > 70 || speed.height < -500 { model.layer = .deck }
             withAnimation(.calm) { lift = 0 }
             return
         }
@@ -76,7 +71,7 @@ struct FrontView: View {
             return
         }
         settling = true
-        withAnimation(.snappy(duration: 0.28)) {
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.95)) {
             shift = CGFloat(-direction) * step
         } completion: {
             model.activate(next.tab)
@@ -118,8 +113,10 @@ struct ShotView: View {
 }
 
 struct PageCard: View {
-    @Environment(\.theme) private var theme
+    @Environment(BrowserModel.self) private var model
     let page: Page
+    /// Снимок прикрывает вкладку, пока WebKit рисует первый кадр: иначе она мигала бы белым.
+    @State private var veiled = true
 
     var body: some View {
         ZStack {
@@ -138,8 +135,19 @@ struct PageCard: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color(uiColor: .systemBackground))
             }
+            if veiled, let shot = model.shots[page.id] {
+                Color.clear
+                    .overlay(alignment: .top) { Image(uiImage: shot).resizable().scaledToFill() }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                    .transition(.opacity)
+            }
         }
         .card()
+        .task {
+            try? await Task.sleep(for: .milliseconds(150))
+            withAnimation(.easeOut(duration: 0.15)) { veiled = false }
+        }
     }
 }
 
@@ -149,17 +157,58 @@ struct WebContainer: UIViewRepresentable {
     func makeUIView(context: Context) -> Holder { Holder() }
     func updateUIView(_ holder: Holder, context: Context) { holder.hold(webView) }
 
+    /// Панель сжимается прямо во время прокрутки. Если менять размер страницы на каждом кадре,
+    /// сайт столько же раз пересчитывает вёрстку и дёргается. Поэтому сначала берём с запасом,
+    /// а точный размер ставим один раз, когда всё остановилось.
     final class Holder: UIView {
-        func hold(_ view: UIView) {
+        private weak var web: WKWebView?
+        private var isFresh = true
+        private var settling: Task<Void, Never>?
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            clipsToBounds = true
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError() }
+
+        func hold(_ view: WKWebView) {
             guard view.superview !== self else { return }
             subviews.forEach { $0.removeFromSuperview() }
+            web = view
+            isFresh = true
             addSubview(view)
             setNeedsLayout()
         }
 
         override func layoutSubviews() {
             super.layoutSubviews()
-            subviews.forEach { $0.frame = bounds }
+            guard let web, web.superview === self, !bounds.isEmpty else { return }
+            if isFresh || web.frame.width != bounds.width {
+                isFresh = false
+                web.frame = bounds
+            } else if web.frame.height != bounds.height {
+                if web.frame.height < bounds.height { web.frame.size.height = bounds.height + 40 }
+                settle()
+            }
+        }
+
+        private func settle() {
+            settling?.cancel()
+            settling = Task { [weak self] in
+                repeat {
+                    try? await Task.sleep(for: .milliseconds(180))
+                    if Task.isCancelled { return }
+                } while self?.isScrolling == true
+                guard let self, let web = self.web, web.superview === self else { return }
+                web.frame = self.bounds
+            }
+        }
+
+        private var isScrolling: Bool {
+            guard let scroll = web?.scrollView else { return false }
+            return scroll.isDragging || scroll.isDecelerating
         }
     }
 }

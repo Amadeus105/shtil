@@ -127,6 +127,11 @@ struct SettingsSheet: View {
                         if let problem = model.shield.problem { Text(problem).foregroundStyle(.red) }
                     }
                 }
+                Section {
+                    Toggle("Запирать приватные вкладки", isOn: Binding { model.locksPrivate } set: { on in Task { await model.setLocksPrivate(on) } })
+                } footer: {
+                    Text("Когда вы выходите из Super, приватные вкладки запираются. Открыть их можно по Face ID или код-паролю iPhone. Если код-пароля нет, замок не работает.")
+                }
                 Section("Поиск") {
                     Picker("Поисковик", selection: Binding { model.snapshot.engine } set: { model.run("engine", ["engine": $0.rawValue]) }) {
                         ForEach(SearchEngine.allCases) { Text($0.name).tag($0) }
@@ -242,7 +247,7 @@ struct SpaceSheet: View {
                     Section {
                         Toggle("Приватное", isOn: $hidden)
                     } footer: {
-                        Text("История, вкладки и cookies исчезнут, когда вы закроете вкладки или приложение.")
+                        Text("История, вкладки и cookies исчезнут, когда вы закроете вкладки или приложение. У каждой вкладки свои cookies, а вкладка, открытая по ссылке, продолжает сеанс прежней.")
                     }
                 } else if model.snapshot.spaces.count > 1 {
                     Section { Button("Удалить пространство", role: .destructive) { removing = true } }

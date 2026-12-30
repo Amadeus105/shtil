@@ -1,27 +1,44 @@
 import SwiftUI
 
 /// Цвета считаются из одного тона пространства в OKLCH, поэтому любой тон выглядит ровно.
+/// Каждый тон считается один раз: во время жестов экран перерисовывается до 120 раз в секунду.
 struct Theme: Equatable {
-    var hue = 200.0
+    let hue: Double
+    let water, deep, ink, soft, accent, onAccent, glass, press: Color
+    let skyTop, skyLow, seaTop, seaLow, shore, hull: Color
+    let background: LinearGradient
 
-    var water: Color { pair(0.87, 0.065, 0.27, 0.045) }
-    var deep: Color { pair(0.77, 0.095, 0.19, 0.04, shift: 22) }
-    var ink: Color { pair(0.27, 0.06, 0.95, 0.015) }
-    var soft: Color { pair(0.42, 0.06, 0.77, 0.03) }
-    var accent: Color { pair(0.50, 0.13, 0.80, 0.11) }
-    var onAccent: Color { pair(1, 0, 0.20, 0.05) }
-    var glass: Color { Self.dynamic(UIColor(white: 1, alpha: 0.5), UIColor(white: 1, alpha: 0.1)) }
-    var press: Color { Self.dynamic(UIColor(white: 1, alpha: 0.85), UIColor(white: 1, alpha: 0.2)) }
+    init(hue: Double = 200) {
+        func pair(_ l: Double, _ c: Double, _ darkL: Double, _ darkC: Double, shift: Double = 0) -> Color {
+            Self.dynamic(Self.oklch(l, c, hue + shift), Self.oklch(darkL, darkC, hue + shift))
+        }
+        self.hue = hue
+        water = pair(0.87, 0.065, 0.27, 0.045)
+        deep = pair(0.77, 0.095, 0.19, 0.04, shift: 22)
+        ink = pair(0.27, 0.06, 0.95, 0.015)
+        soft = pair(0.42, 0.06, 0.77, 0.03)
+        accent = pair(0.50, 0.13, 0.80, 0.11)
+        onAccent = pair(1, 0, 0.20, 0.05)
+        glass = Self.dynamic(UIColor(white: 1, alpha: 0.5), UIColor(white: 1, alpha: 0.1))
+        press = Self.dynamic(UIColor(white: 1, alpha: 0.85), UIColor(white: 1, alpha: 0.2))
+        skyTop = pair(0.80, 0.085, 0.20, 0.05)
+        skyLow = Self.dynamic(Self.oklch(0.96, 0.035, 70), Self.oklch(0.42, 0.08, hue + 40))
+        seaTop = pair(0.72, 0.09, 0.34, 0.07)
+        seaLow = pair(0.40, 0.085, 0.14, 0.03)
+        shore = pair(0.72, 0.06, 0.27, 0.05)
+        hull = pair(0.33, 0.07, 0.10, 0.02)
+        background = LinearGradient(colors: [water, deep], startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
 
-    var skyTop: Color { pair(0.80, 0.085, 0.20, 0.05) }
-    var skyLow: Color { Self.dynamic(Self.oklch(0.96, 0.035, 70), Self.oklch(0.42, 0.08, hue + 40)) }
-    var seaTop: Color { pair(0.72, 0.09, 0.34, 0.07) }
-    var seaLow: Color { pair(0.40, 0.085, 0.14, 0.03) }
-    var shore: Color { pair(0.72, 0.06, 0.27, 0.05) }
-    var hull: Color { pair(0.33, 0.07, 0.10, 0.02) }
+    static func == (one: Theme, other: Theme) -> Bool { one.hue == other.hue }
 
-    var background: LinearGradient {
-        LinearGradient(colors: [water, deep], startPoint: .topLeading, endPoint: .bottomTrailing)
+    @MainActor private static var made: [Double: Theme] = [:]
+
+    @MainActor static func of(_ hue: Double) -> Theme {
+        if let theme = made[hue] { return theme }
+        let theme = Theme(hue: hue)
+        made[hue] = theme
+        return theme
     }
 
     static func swatch(_ hue: Double) -> Color { Color(uiColor: oklch(0.72, 0.12, hue)) }
@@ -30,10 +47,6 @@ struct Theme: Equatable {
     static func site(_ host: String) -> Color {
         let seed = host.unicodeScalars.reduce(7) { ($0 * 31 + Int($1.value)) % 360 }
         return Color(uiColor: oklch(0.48, 0.09, Double(seed)))
-    }
-
-    private func pair(_ l: Double, _ c: Double, _ darkL: Double, _ darkC: Double, shift: Double = 0) -> Color {
-        Self.dynamic(Self.oklch(l, c, hue + shift), Self.oklch(darkL, darkC, hue + shift))
     }
 
     private static func dynamic(_ light: UIColor, _ dark: UIColor) -> Color {
@@ -65,6 +78,14 @@ extension EnvironmentValues {
 
 extension Animation {
     static let calm = Animation.spring(response: 0.38, dampingFraction: 0.88)
+}
+
+/// Движение за пальцем. Пружина после него подхватит скорость жеста.
+@MainActor
+func follow(_ change: () -> Void) {
+    var transaction = Transaction()
+    transaction.tracksVelocity = true
+    withTransaction(transaction, change)
 }
 
 enum Glyph {

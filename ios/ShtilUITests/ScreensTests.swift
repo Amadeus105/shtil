@@ -69,4 +69,36 @@ final class ScreensTests: XCTestCase {
         Thread.sleep(forTimeInterval: 1.5)
         shoot("8-glance")
     }
+
+    /// После выхода из приложения приватная страница не видна, пока владелец не подтвердит себя.
+    func testPrivateLock() {
+        XCTAssertTrue(app.buttons["side"].waitForExistence(timeout: 20))
+        app.buttons["side"].tap()
+        app.buttons["Новое пространство"].tap()
+        let hidden = app.switches["Приватное"]
+        XCTAssertTrue(hidden.waitForExistence(timeout: 5))
+        for _ in 0..<3 where !hidden.isHittable { app.swipeUp() }
+        hidden.coordinate(withNormalizedOffset: CGVector(dx: 0.92, dy: 0.5)).tap()
+        app.buttons["Создать"].tap()
+        XCTAssertTrue(app.buttons["cover"].waitForExistence(timeout: 5))
+        app.buttons["cover"].tap()
+        app.buttons["address"].tap()
+        open("localhost:8123/gory.html")
+        let title = app.webViews.staticTexts["Первый зимний маршрут"]
+        XCTAssertTrue(title.waitForExistence(timeout: 20))
+        shoot("9-private")
+
+        XCUIDevice.shared.press(.home)
+        XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10))
+        app.activate()
+        XCTAssertTrue(app.staticTexts["Приватные вкладки заперты"].waitForExistence(timeout: 10))
+        XCTAssertFalse(title.exists)
+        shoot("a-locked")
+        app.buttons["Открыть"].tap()
+        XCTAssertFalse(title.waitForExistence(timeout: 2))
+
+        app.buttons["К обычным вкладкам"].tap()
+        XCTAssertTrue(app.buttons["address"].waitForExistence(timeout: 5))
+        XCTAssertFalse(title.exists)
+    }
 }

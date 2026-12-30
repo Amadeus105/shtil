@@ -10,7 +10,12 @@ struct ShtilApp: App {
         WindowGroup {
             RootView()
                 .environment(model)
-                .onOpenURL { model.open($0) }
+                .onOpenURL { url in
+                    // Ссылка из другого приложения не должна пропасть за замком.
+                    if model.isLocked { model.leavePrivate() }
+                    model.open(url)
+                }
+                .onReceive(NotificationCenter.default.publisher(for: UIApplication.didReceiveMemoryWarningNotification)) { _ in model.trim() }
                 .overlay {
                     // В переключателе приложений приватная страница не видна.
                     if phase != .active, model.space?.isPrivate == true {
@@ -19,16 +24,19 @@ struct ShtilApp: App {
                 }
         }
         .onChange(of: phase) { _, now in
-            if now == .background { model.save() }
+            if now == .background {
+                model.lock()
+                model.save()
+            }
             if now == .active { model.tidy(hours: tidyHours) }
         }
     }
 
-    /// Тестам нужен чистый браузер, который не ходит в интернет сам.
+    /// Тестам нужен чистый браузер, который не ходит в интернет сам, а замок в нём не открывается.
     private static func makeModel() -> BrowserModel {
         let process = ProcessInfo.processInfo
         let testing = process.arguments.contains("-clean") || process.environment["XCTestConfigurationFilePath"] != nil
         guard testing else { return BrowserModel() }
-        return BrowserModel(folder: .temporaryDirectory.appending(path: UUID().uuidString), live: false)
+        return BrowserModel(folder: .temporaryDirectory.appending(path: UUID().uuidString), live: false, owner: { _ in false })
     }
 }

@@ -7,6 +7,8 @@ struct BarView: View {
     let dragged: (Axis, CGSize) -> Void
     let released: (Axis, CGSize, CGSize) -> Void
     @State private var axis: Axis?
+    @State private var origin = CGSize.zero
+    @GestureState private var isDragging = false
 
     private var page: Page? { model.activePage }
 
@@ -14,7 +16,6 @@ struct BarView: View {
         HStack(spacing: 7) {
             if !compact {
                 RoundButton(symbol: "sidebar.left", title: "Пространства и вкладки") {
-                    model.snap()
                     model.layer = .side
                 }
                 .accessibilityIdentifier("side")
@@ -71,6 +72,12 @@ struct BarView: View {
             if compact { page?.compact = false } else { model.layer = .search(replacing: model.active?.id) }
         }
         .gesture(drag)
+        .onChange(of: isDragging) { _, now in
+            // Жест мог забрать себе iPhone, например для выхода на экран «Домой».
+            guard !now, let axis else { return }
+            released(axis, .zero, .zero)
+            self.axis = nil
+        }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
         .accessibilityIdentifier("address")
@@ -87,14 +94,19 @@ struct BarView: View {
 
     private var drag: some Gesture {
         DragGesture(minimumDistance: 8, coordinateSpace: .global)
+            .updating($isDragging) { _, dragging, _ in dragging = true }
             .onChanged { value in
                 let move = value.translation
-                let locked = axis ?? (abs(move.width) > abs(move.height) ? .horizontal : .vertical)
-                axis = locked
-                dragged(locked, move)
+                if axis == nil {
+                    axis = abs(move.width) > abs(move.height) ? .horizontal : .vertical
+                    // Отсчёт с этой точки, чтобы карточка не прыгала в начале жеста.
+                    origin = move
+                }
+                dragged(axis ?? .horizontal, CGSize(width: move.width - origin.width, height: move.height - origin.height))
             }
             .onEnded { value in
-                released(axis ?? .horizontal, value.translation, value.velocity)
+                let move = value.translation
+                released(axis ?? .horizontal, CGSize(width: move.width - origin.width, height: move.height - origin.height), value.velocity)
                 axis = nil
             }
     }

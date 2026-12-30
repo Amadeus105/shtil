@@ -32,6 +32,10 @@ final class Page: NSObject {
 
     @ObservationIgnored private weak var model: BrowserModel?
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
+    /// Страница изменилась после последнего снимка.
+    @ObservationIgnored var isStale = true
+    @ObservationIgnored private var moved = ContinuousClock.now
+    @ObservationIgnored private var resting: Task<Void, Never>?
     @ObservationIgnored private var lastOffset = 0.0
     @ObservationIgnored private var lastTitle = ""
     @ObservationIgnored private var committed: URL?
@@ -105,11 +109,27 @@ final class Page: NSObject {
         let offset = scroll.contentOffset.y
         defer { lastOffset = offset }
         guard scroll.isDragging || scroll.isDecelerating else { return }
+        snapWhenStill()
         let atEnd = offset + scroll.bounds.height > scroll.contentSize.height - 40
         if offset < 40 || offset < lastOffset - 4 {
             if compact { compact = false }
         } else if offset > lastOffset + 4, !atEnd, !compact {
             compact = true
+        }
+    }
+
+    /// Снимок делаем, когда прокрутка закончилась, а не в начале жеста: там он вызывал рывок.
+    private func snapWhenStill() {
+        isStale = true
+        moved = .now
+        guard resting == nil else { return }
+        resting = Task { [weak self] in
+            while let page = self, page.moved.duration(to: .now) < .milliseconds(500) {
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+            guard let page = self else { return }
+            page.resting = nil
+            if let model = page.model, model.active?.id == page.id { model.snap() }
         }
     }
 
@@ -186,6 +206,7 @@ extension Page: WKNavigationDelegate {
         committed = url
         lastTitle = ""
         compact = false
+        isStale = true
         model?.committed(self, url)
     }
 
@@ -253,7 +274,7 @@ extension Page: WKDownloadDelegate {
 
 extension Page: WKUIDelegate {
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if let url = action.request.url { model?.open(url) }
+        if let url = action.request.url { model?.open(url, from: self) }
         return nil
     }
 
@@ -279,10 +300,10 @@ extension Page: WKUIDelegate {
         let store = webView.configuration.websiteDataStore
         return UIContextMenuConfiguration(identifier: url as NSURL) {
             GlanceController(url: url, store: store, model: model)
-        } actionProvider: { _ in
+        } actionProvider: { [weak self] _ in
             UIMenu(children: [
-                UIAction(title: "Открыть вкладкой", image: UIImage(systemName: "plus.square.on.square")) { _ in model.open(url) },
-                UIAction(title: "Открыть в фоне", image: UIImage(systemName: "square.stack")) { _ in model.open(url, background: true) },
+                UIAction(title: "Открыть вкладкой", image: UIImage(systemName: "plus.square.on.square")) { _ in model.open(url, from: self) },
+                UIAction(title: "Открыть в фоне", image: UIImage(systemName: "square.stack")) { _ in model.open(url, background: true, from: self) },
                 UIAction(title: "Скопировать адрес", image: UIImage(systemName: "doc.on.doc")) { _ in UIPasteboard.general.url = url },
             ])
         }
@@ -290,7 +311,7 @@ extension Page: WKUIDelegate {
 
     func webView(_ webView: WKWebView, contextMenuForElement element: WKContextMenuElementInfo, willCommitWithAnimator animator: UIContextMenuInteractionCommitAnimating) {
         guard let url = element.linkURL else { return }
-        animator.addCompletion { [weak self] in self?.model?.open(url) }
+        animator.addCompletion { [weak self] in self?.model?.open(url, from: self) }
     }
 }
 
