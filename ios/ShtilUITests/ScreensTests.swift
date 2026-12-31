@@ -85,7 +85,8 @@ final class ScreensTests: XCTestCase {
         address.tap()
         open("localhost:8123/gory.html")
         let link = app.webViews.links["Рюкзак на один день"]
-        XCTAssertTrue(link.waitForExistence(timeout: 20))
+        // Этот тест бывает первым: только что включённый симулятор открывает страницу долго.
+        XCTAssertTrue(link.waitForExistence(timeout: 60))
         let glance = app.buttons["Открыть вкладкой"]
         var missed: [String] = []
 
