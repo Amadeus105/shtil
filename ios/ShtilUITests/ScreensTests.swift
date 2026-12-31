@@ -88,8 +88,14 @@ final class ScreensTests: XCTestCase {
         func press(_ name: String) {
             link.press(forDuration: 1.2)
             if glance.waitForExistence(timeout: 6) {
-                app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.5)).tap()
-                XCTAssertTrue(glance.waitForNonExistence(timeout: 6), "просмотр не закрылся: \(name)")
+                // Пока окно открывается, iOS касаний не принимает. Человек коснулся бы ещё раз.
+                var closed = false
+                for _ in 0..<3 where !closed {
+                    Thread.sleep(forTimeInterval: 1)
+                    app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.5)).tap()
+                    closed = glance.waitForNonExistence(timeout: 6)
+                }
+                XCTAssertTrue(closed, "просмотр не закрылся: \(name)")
             } else {
                 missed.append(name)
                 shoot("missed-\(name)")
