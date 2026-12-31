@@ -23,7 +23,10 @@ struct LockView: View {
                     .background(theme.accent, in: Capsule())
             }
             .buttonStyle(Pressed())
-            Button("К обычным вкладкам") { model.leavePrivate() }
+            Button("К обычным вкладкам") {
+                model.layer = nil
+                model.leavePrivate()
+            }
                 .fontWeight(.semibold)
                 .frame(height: 48)
         }

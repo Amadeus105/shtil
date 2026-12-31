@@ -79,7 +79,7 @@ final class Shield {
         do {
             var text = Self.basic
             for source in Self.sources {
-                let (data, response) = try await URLSession.shared.data(from: source)
+                let (data, response) = try await URLSession.traceless.data(from: source)
                 guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
                 text += "\n" + String(decoding: data, as: UTF8.self)
             }

@@ -5,7 +5,7 @@ cd "$(dirname "$0")/../core"
 export IPHONEOS_DEPLOYMENT_TARGET=18.0
 rustup target add aarch64-apple-ios aarch64-apple-ios-sim
 for target in aarch64-apple-ios aarch64-apple-ios-sim; do
-  cargo rustc --lib --release --crate-type staticlib --target "$target"
+  cargo rustc --locked --lib --release --crate-type staticlib --target "$target"
 done
 out=../ios/Frameworks/ShtilCore.xcframework
 rm -rf "$out"

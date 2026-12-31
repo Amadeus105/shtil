@@ -1,6 +1,6 @@
 //! Состояние браузера и команды, которые его меняют.
 
-use crate::address::{Engine, Intent, classify, host, is_web_url};
+use crate::address::{Engine, Intent, classify, host, is_web_url, origin};
 use crate::blocker::Blocker;
 use crate::omnibox::{Candidate, suggest};
 use serde::{Deserialize, Serialize};
@@ -10,6 +10,9 @@ use std::collections::BTreeSet;
 const HISTORY_LIMIT: usize = 5_000;
 const CLOSED_LIMIT: usize = 100;
 const STEPS_LIMIT: usize = 50;
+/// Длиннее в списках и на диске не храним: страница могла бы раздуть их до гигабайтов.
+const URL_LIMIT: usize = 8_192;
+const TITLE_LIMIT: usize = 300;
 const HOUR: u64 = 3_600_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -604,14 +607,18 @@ impl Browser {
         if !is_web_url(&url) {
             return Err("Такую ссылку открыть нельзя");
         }
+        let url = if url.len() > URL_LIMIT {
+            origin(&url)
+        } else {
+            url
+        };
         let tab = self.tab_mut(id)?;
         if tab.url() != url {
             tab.land(url.clone());
         }
-        let title = if title.trim().is_empty() {
-            host(&url)
-        } else {
-            title
+        let title = match clean_title(&title) {
+            title if title.is_empty() => host(&url),
+            title => title,
         };
         tab.title = title.clone();
         let space = tab.space;
@@ -639,7 +646,7 @@ impl Browser {
     }
 
     fn rename(&mut self, id: u32, title: String) -> Result<(), &'static str> {
-        let title: String = title.trim().chars().take(300).collect();
+        let title = clean_title(&title);
         if title.is_empty() {
             return Ok(());
         }
@@ -934,6 +941,10 @@ impl Browser {
     }
 }
 
+fn clean_title(title: &str) -> String {
+    title.trim().chars().take(TITLE_LIMIT).collect()
+}
+
 fn clean_name(name: &str) -> Result<String, &'static str> {
     let name: String = name.trim().chars().take(24).collect();
     if name.is_empty() {
@@ -1086,6 +1097,45 @@ mod tests {
         assert_eq!(
             b.raw(json!({"do": "commit", "tab": id, "url": "data:text/html,x", "title": ""}))["ok"],
             false
+        );
+    }
+
+    /// Если ядро не примет адрес открытой страницы, в строке останется прежний сайт:
+    /// поддельная страница выглядела бы как настоящая.
+    #[test]
+    fn address_always_follows_the_page() {
+        for (url, shown) in [
+            ("https://log_in.evil.example/", "log_in.evil.example"),
+            ("https://evil.example./", "evil.example."),
+            ("https://-evil-.example/", "-evil-.example"),
+            ("https://bank.example@evil.example/", "evil.example"),
+            ("https://bank.example:x@evil.example:8443/a", "evil.example"),
+            ("https://[2001:db8::1]/", "[2001:db8::1]"),
+            ("http://[2001:db8::1]:8080/", "[2001:db8::1]"),
+            ("http://router/", "router"),
+        ] {
+            let mut b = Bench::new();
+            let tab = b.open("bank");
+            let reply =
+                b.raw(json!({"do": "commit", "tab": tab, "url": url, "title": "Вход в банк"}));
+            assert_eq!(reply["view"]["active"]["host"], shown, "{url} → {reply}");
+        }
+    }
+
+    /// Страница не должна раздувать сохранённые данные: с ними браузер запускается.
+    #[test]
+    fn pages_cannot_bloat_the_state() {
+        let mut b = Bench::new();
+        let tab = b.open("evil");
+        for i in 0..60 {
+            let url = format!("https://evil.example/{i}?{}", "a".repeat(500_000));
+            b.ok(json!({"do": "commit", "tab": tab, "url": url, "title": "б".repeat(500_000)}));
+        }
+        let state = b.ok(json!({"do": "export"}))["data"].to_string();
+        assert!(state.len() < 200_000, "{}", state.len());
+        assert_eq!(
+            b.ok(json!({"do": "view"}))["view"]["active"]["host"],
+            "evil.example"
         );
     }
 

@@ -73,6 +73,11 @@ final class BrowserModel {
         if let data = try? Data(contentsOf: stateFile), let saved = try? JSONSerialization.jsonObject(with: data) {
             run("import", ["data": saved])
         }
+        if live {
+            // Прежние версии качали значки через общий кэш, и список сайтов оставался там даже после очистки.
+            URLCache.shared.removeAllCachedResponses()
+            HTTPCookieStorage.shared.removeCookies(since: .distantPast)
+        }
         shield.changed = { [weak self] in self?.applyShield() }
         shield.start()
     }
@@ -321,16 +326,18 @@ final class BrowserModel {
     /// Открыто приватное пространство, но показывать его нельзя.
     var isLocked: Bool { locked && space?.isPrivate == true }
 
-    /// Человек вышел из приложения.
-    func lock() {
-        guard locksPrivate, snapshot.spaces.contains(where: { $0.isPrivate && !$0.all.isEmpty }) else { return }
-        locked = true
+    /// Человек вышел из приложения: в следующий раз Super откроется не на приватных вкладках.
+    func leave() {
+        if locksPrivate, snapshot.spaces.contains(where: { $0.isPrivate && !$0.all.isEmpty }) { locked = true }
         guard space?.isPrivate == true else { return }
+        Dialog.dismissAll()
         var still = Transaction()
         still.disablesAnimations = true
         withTransaction(still) {
             sheet = nil
             layer = nil
+            toast = nil
+            leavePrivate()
         }
     }
 
@@ -391,6 +398,8 @@ final class BrowserModel {
         let store = WKWebsiteDataStore.default()
         await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
         icons.clear()
+        // Сразу на диск: если приложение закроют раньше, история вернулась бы.
+        save(wait: false)
         toast = Toast(text: "История, cookies и кэш удалены")
     }
 }

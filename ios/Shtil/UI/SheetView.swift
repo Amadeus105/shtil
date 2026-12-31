@@ -130,7 +130,7 @@ struct SettingsSheet: View {
                 Section {
                     Toggle("Запирать приватные вкладки", isOn: Binding { model.locksPrivate } set: { on in Task { await model.setLocksPrivate(on) } })
                 } footer: {
-                    Text("Когда вы выходите из Super, приватные вкладки запираются. Открыть их можно по Face ID или код-паролю iPhone. Если код-пароля нет, замок не работает.")
+                    Text("Когда вы выходите из Super, он переключается на обычные вкладки, а приватные запираются. Открыть их можно по Face ID или код-паролю iPhone. Если код-пароля нет, замок не работает.")
                 }
                 Section("Поиск") {
                     Picker("Поисковик", selection: Binding { model.snapshot.engine } set: { model.run("engine", ["engine": $0.rawValue]) }) {

@@ -2,6 +2,11 @@ import Observation
 import UIKit
 import WebKit
 
+extension URLSession {
+    /// Ничего не пишет на диск: в общем кэше iOS остался бы список посещённых сайтов.
+    static let traceless = URLSession(configuration: .ephemeral)
+}
+
 /// Значки сайтов: в памяти и в кэше на диске. Для приватных вкладок не вызывается.
 @MainActor @Observable
 final class IconStore {
@@ -35,7 +40,7 @@ final class IconStore {
         Task {
             guard let text = try? await webView.callAsyncJavaScript(script, contentWorld: .defaultClient) as? String,
                   let url = URL(string: text), url.scheme == "https",
-                  let (data, _) = try? await URLSession.shared.data(from: url), data.count < 2_000_000,
+                  let (data, _) = try? await URLSession.traceless.data(from: url), data.count < 2_000_000,
                   let image = UIImage(data: data), image.size.width >= 16,
                   let small = await image.byPreparingThumbnail(ofSize: CGSize(width: 96, height: 96)) else { return }
             icons[host] = small

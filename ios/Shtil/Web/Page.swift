@@ -26,6 +26,8 @@ final class Page: NSObject {
     private(set) var canGoBack = false
     private(set) var canGoForward = false
     private(set) var isSecure = true
+    /// Чья страница сейчас на экране. Адрес вкладки меняется раньше, чем страница, и верить ему здесь нельзя.
+    private(set) var site: String?
     private(set) var failure: String?
     /// Человек читает и листает вниз: панель сжимается.
     var compact = false
@@ -41,6 +43,9 @@ final class Page: NSObject {
     @ObservationIgnored private var committed: URL?
     @ObservationIgnored private var wanted: URL?
     @ObservationIgnored private var files: [ObjectIdentifier: URL] = [:]
+    /// Сколько окон показал этот сайт и не надоел ли он.
+    @ObservationIgnored private var dialogs = 0
+    @ObservationIgnored private var isMuted = false
 
     init(id: Int, store: WKWebsiteDataStore, model: BrowserModel?) {
         let configuration = Page.configuration(store)
@@ -91,8 +96,6 @@ final class Page: NSObject {
         if isLoading != webView.isLoading { isLoading = webView.isLoading }
         if canGoBack != webView.canGoBack { canGoBack = webView.canGoBack }
         if canGoForward != webView.canGoForward { canGoForward = webView.canGoForward }
-        let secure = webView.url?.scheme != "http"
-        if isSecure != secure { isSecure = secure }
         // Сайты вроде YouTube меняют адрес без загрузки страницы.
         if !webView.isLoading, let url = webView.url, let committed, url != committed, url.host() == committed.host() {
             self.committed = url
@@ -133,6 +136,21 @@ final class Page: NSObject {
         }
     }
 
+    /// Спрашивать, скачивать и открывать окна может только вкладка на экране: иначе фоновая
+    /// говорила бы от имени чужого сайта, а приватная выдала бы себя.
+    private var isInFront: Bool {
+        guard let model else { return false }
+        return model.activePage === self && !model.isLocked
+    }
+
+    private var mayAsk: Bool { isInFront && !isMuted }
+
+    /// Сайт может показывать окна без конца и не выпускать человека. С третьего окна их можно отключить.
+    private func mute() -> (() -> Void)? {
+        dialogs += 1
+        return dialogs > 2 ? { [weak self] in self?.isMuted = true } : nil
+    }
+
     func start(_ url: URL, state: Data?) {
         if let state {
             model?.applyShield(to: self, for: url)
@@ -151,8 +169,8 @@ final class Page: NSObject {
     }
 
     func reload() {
-        failure = nil
-        if webView.url == nil, let wanted { load(wanted) } else { webView.reload() }
+        // После сбоя в WebKit остаётся прежняя страница, а нужна та, что не открылась.
+        if failure != nil || webView.url == nil, let wanted { load(wanted) } else { webView.reload() }
     }
 
     func article() async -> Article? {
@@ -178,6 +196,8 @@ extension Page: WKNavigationDelegate {
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction) async -> WKNavigationActionPolicy {
         guard let url = action.request.url, let scheme = url.scheme?.lowercased() else { return .cancel }
         if action.shouldPerformDownload { return .download }
+        // У такой страницы нет своего адреса: она выглядела бы частью прежнего сайта.
+        if scheme == "data", action.targetFrame?.isMainFrame == true { return .cancel }
         if ["http", "https", "about", "blob", "data"].contains(scheme) {
             if action.targetFrame?.isMainFrame == true {
                 failure = nil
@@ -187,7 +207,7 @@ extension Page: WKNavigationDelegate {
             return .allow
         }
         // Чужое приложение открываем только по нажатию человека, а незнакомое ещё и с вопросом.
-        guard action.navigationType == .linkActivated, scheme != "javascript", scheme != "file" else { return .cancel }
+        guard isInFront, action.navigationType == .linkActivated, scheme != "javascript", scheme != "file" else { return .cancel }
         let known = ["tel", "mailto", "sms", "facetime"].contains(scheme)
         if known {
             _ = await UIApplication.shared.open(url)
@@ -204,6 +224,12 @@ extension Page: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         guard let url = webView.url else { return }
         committed = url
+        if let scheme = url.scheme, ["http", "https"].contains(scheme) {
+            let host = BrowserModel.host(of: url)
+            if site != host { (dialogs, isMuted) = (0, false) }
+            site = host
+            isSecure = scheme == "https"
+        }
         lastTitle = ""
         compact = false
         isStale = true
@@ -246,6 +272,13 @@ extension Page: WKDownloadDelegate {
         // Имя приходит с сайта: оставляем только последнюю часть пути.
         var name = (suggestedFilename as NSString).lastPathComponent
         if name.isEmpty || name.hasPrefix(".") || name == "/" { name = "Файл" }
+        guard isInFront else {
+            model?.toast = Toast(text: "Файл не скачан: его вкладка не на экране")
+            return nil
+        }
+        let host = BrowserModel.host(of: response.url)
+        // Сайт мог начать скачивание сам, без нажатия.
+        guard await Dialog.confirm("Скачать «\(name)»?", "Файл с сайта \(host.isEmpty ? site ?? "" : host).", yes: "Скачать") else { return nil }
         let base = (name as NSString).deletingPathExtension
         let type = (name as NSString).pathExtension
         var file = URL.documentsDirectory.appending(path: name)
@@ -261,11 +294,14 @@ extension Page: WKDownloadDelegate {
 
     func downloadDidFinish(_ download: WKDownload) {
         let file = files.removeValue(forKey: ObjectIdentifier(download))
-        model?.toast = Toast(text: "«\(file?.lastPathComponent ?? "Файл")» лежит в «Файлах», папка «Super»")
+        // Имя файла из приватной вкладки могло бы всплыть поверх обычных.
+        let name = model?.isPrivate(id) == true ? nil : file?.lastPathComponent
+        model?.toast = Toast(text: "«\(name ?? "Файл")» лежит в «Файлах», папка «Super»")
     }
 
     func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
-        files.removeValue(forKey: ObjectIdentifier(download))
+        // Человек сам отказался скачивать.
+        guard files.removeValue(forKey: ObjectIdentifier(download)) != nil else { return }
         model?.toast = Toast(text: "Не скачалось: \(error.localizedDescription)")
     }
 }
@@ -274,20 +310,23 @@ extension Page: WKDownloadDelegate {
 
 extension Page: WKUIDelegate {
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if let url = action.request.url { model?.open(url, from: self) }
+        if isInFront, let url = action.request.url { model?.open(url, from: self) }
         return nil
     }
 
     func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo) async {
-        await Dialog.tell(frame.securityOrigin.host, message)
+        guard mayAsk else { return }
+        await Dialog.tell(frame.securityOrigin.host, message, mute: mute())
     }
 
     func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo) async -> Bool {
-        await Dialog.confirm(frame.securityOrigin.host, message, yes: "ОК")
+        guard mayAsk else { return false }
+        return await Dialog.confirm(frame.securityOrigin.host, message, yes: "ОК", mute: mute())
     }
 
     func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?, initiatedByFrame frame: WKFrameInfo) async -> String? {
-        await Dialog.input(frame.securityOrigin.host, prompt, defaultText)
+        guard mayAsk else { return nil }
+        return await Dialog.input(frame.securityOrigin.host, prompt, defaultText, mute: mute())
     }
 
     /// Долгое нажатие на ссылку: страница поверх страницы.

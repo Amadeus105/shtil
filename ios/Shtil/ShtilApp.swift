@@ -25,10 +25,14 @@ struct ShtilApp: App {
         }
         .onChange(of: phase) { _, now in
             if now == .background {
-                model.lock()
+                model.leave()
                 model.save()
             }
-            if now == .active { model.tidy(hours: tidyHours) }
+            if now == .active {
+                model.tidy(hours: tidyHours)
+                // Страница могла не успеть загрузиться, пока приложение засыпало.
+                if let page = model.activePage, page.failure != nil { page.reload() }
+            }
         }
     }
 

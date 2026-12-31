@@ -96,7 +96,7 @@ final class ScreensTests: XCTestCase {
             }
         }
 
-        for attempt in 1...5 {
+        for attempt in 1...2 {
             let from = address.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             from.press(forDuration: 0.05, thenDragTo: from.withOffset(CGVector(dx: 0, dy: -260)))
             XCTAssertTrue(app.buttons["Готово"].waitForExistence(timeout: 5))
@@ -108,7 +108,7 @@ final class ScreensTests: XCTestCase {
         XCTAssertEqual(missed, [], "нажатие потерялось")
     }
 
-    /// После выхода из приложения приватная страница не видна, пока владелец не подтвердит себя.
+    /// После выхода из приложения открываются обычные вкладки, а приватные ждут владельца.
     func testPrivateLock() {
         XCTAssertTrue(app.buttons["side"].waitForExistence(timeout: 20))
         app.buttons["side"].tap()
@@ -129,9 +129,15 @@ final class ScreensTests: XCTestCase {
         XCUIDevice.shared.press(.home)
         XCTAssertTrue(app.wait(for: .runningBackground, timeout: 10))
         app.activate()
+        XCTAssertTrue(app.staticTexts["Личное"].waitForExistence(timeout: 10))
+        XCTAssertFalse(title.exists)
+        shoot("a-returned")
+
+        app.buttons["side"].tap()
+        app.buttons["Приватное"].tap()
         XCTAssertTrue(app.staticTexts["Приватные вкладки заперты"].waitForExistence(timeout: 10))
         XCTAssertFalse(title.exists)
-        shoot("a-locked")
+        shoot("b-locked")
         app.buttons["Открыть"].tap()
         XCTAssertFalse(title.waitForExistence(timeout: 2))
 

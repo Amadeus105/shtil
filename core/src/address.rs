@@ -70,12 +70,24 @@ pub fn classify(input: &str) -> Intent {
 }
 
 /// Безопасен ли готовый адрес, который пришёл от страницы, а не от человека.
+///
+/// Имя сайта здесь не проверяем: WebKit его уже разобрал. Если отказать странице,
+/// которая открылась, в строке адреса останется прежний сайт, а это готовая подделка.
 pub fn is_web_url(url: &str) -> bool {
     url.split_once("://").is_some_and(|(scheme, rest)| {
         matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https")
-            && !url.contains(char::is_whitespace)
-            && valid_authority(authority(rest), true)
+            && !url.contains(|c: char| c.is_whitespace() || c.is_control())
+            && !host(url).is_empty()
+            && !authority(rest).contains('\\')
     })
+}
+
+/// Только схема и сайт, без пути.
+pub fn origin(url: &str) -> String {
+    match url.split_once("://") {
+        Some((scheme, rest)) => format!("{scheme}://{}/", authority(rest)),
+        None => url.to_string(),
+    }
 }
 
 fn authority(rest: &str) -> &str {
@@ -83,6 +95,10 @@ fn authority(rest: &str) -> &str {
 }
 
 fn split_port(auth: &str) -> (&str, Option<&str>) {
+    // В адресе IPv6 двоеточия есть и внутри скобок.
+    if auth.ends_with(']') {
+        return (auth, None);
+    }
     match auth.rsplit_once(':') {
         Some((host, port)) => (host, Some(port)),
         None => (auth, None),

@@ -119,17 +119,23 @@ final class ShtilTests: XCTestCase {
         var isOwner = false
         let model = BrowserModel(folder: folder, live: false, owner: { _ in isOwner })
         model.submit("localhost:8123/gory.html", replacing: nil)
-        model.lock()
+        model.leave()
         XCTAssertFalse(model.locked, "обычные вкладки не запираются")
 
         XCTAssertTrue(model.run("space_add", ["name": "Тайна", "icon": "mask", "hue": 300, "private": true]))
         model.submit("localhost:8123/ryukzak.html", replacing: nil)
         model.layer = .deck
         model.sheet = .page
-        model.lock()
-        XCTAssertTrue(model.isLocked)
+        let hidden = try XCTUnwrap(model.space?.id)
+        model.leave()
+        XCTAssertEqual(model.space?.name, "Личное", "после выхода должны открыться обычные вкладки")
+        XCTAssertEqual(model.active?.host, "localhost")
+        XCTAssertTrue(model.locked)
         XCTAssertNil(model.layer)
         XCTAssertNil(model.sheet)
+
+        model.run("space_go", ["space": hidden])
+        XCTAssertTrue(model.isLocked)
 
         await model.unlock()
         XCTAssertTrue(model.isLocked, "чужой не должен войти")
@@ -141,13 +147,62 @@ final class ShtilTests: XCTestCase {
         XCTAssertTrue(model.locked)
         XCTAssertEqual(model.space?.isPrivate, false)
 
-        let hidden = try XCTUnwrap(model.snapshot.spaces.first { $0.isPrivate })
-        model.run("space_go", ["space": hidden.id])
+        model.run("space_go", ["space": hidden])
         XCTAssertTrue(model.isLocked)
         isOwner = true
         await model.unlock()
         XCTAssertFalse(model.isLocked)
         XCTAssertEqual(model.space?.isPrivate, true)
+
+        // Замок выключен, но уводить с приватных вкладок всё равно надо.
+        await model.setLocksPrivate(false)
+        model.leave()
+        XCTAssertFalse(model.locked)
+        XCTAssertEqual(model.space?.name, "Личное")
+    }
+
+    /// Строка адреса обязана показывать сайт открытой страницы, каким бы странным ни было его имя.
+    func testAddressCannotBeFaked() async throws {
+        let model = BrowserModel(folder: folder, live: false)
+        model.submit("localhost:8123/gory.html", replacing: nil)
+        try await wait("страница") { model.active?.title == "Первый зимний маршрут" }
+        let page = try XCTUnwrap(model.activePage)
+        XCTAssertEqual(page.site, "localhost")
+        XCTAssertFalse(page.isSecure)
+
+        let fake = try XCTUnwrap(URL(string: "https://log_in.evil.example/"))
+        page.webView.loadSimulatedRequest(URLRequest(url: fake), responseHTML: "<title>Вход в банк</title><p>Пароль</p>")
+        try await wait("подделка") { model.active?.title == "Вход в банк" }
+        XCTAssertEqual(page.site, "log_in.evil.example")
+        XCTAssertEqual(model.active?.host, "log_in.evil.example")
+        XCTAssertTrue(page.isSecure)
+
+        // Человек ввёл другой адрес, но страница ещё прежняя.
+        model.run("go", ["input": "bank.example", "tab": page.id])
+        XCTAssertEqual(page.site, "log_in.evil.example")
+    }
+
+    /// Фоновая приватная вкладка не должна открывать ссылки в обычном пространстве.
+    func testHiddenPageCannotOpenTabs() async throws {
+        let model = BrowserModel(folder: folder, live: false)
+        XCTAssertTrue(model.run("space_add", ["name": "Тайна", "icon": "mask", "hue": 300, "private": true]))
+        model.submit("localhost:8123/ryukzak.html", replacing: nil)
+        try await wait("страница") { model.activePage?.isLoading == false && model.active?.title == "Рюкзак на один день" }
+        let web = try XCTUnwrap(model.activePage).webView
+        web.configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
+        let count = { model.snapshot.spaces.flatMap(\.all).count }
+
+        _ = try await web.evaluateJavaScript("window.open('/gory.html'); true")
+        try await wait("вкладка с экрана открывается") { count() == 2 }
+        model.leave()
+        _ = try await web.evaluateJavaScript("window.open('/gory.html'); true")
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertEqual(count(), 2)
+        XCTAssertEqual(model.space?.all.count, 0)
+    }
+
+    func testDangerousSitesAreReported() {
+        XCTAssertTrue(Page.configuration(.nonPersistent()).preferences.isFraudulentWebsiteWarningEnabled)
     }
 
     /// Снимок сразу после загрузки не должен быть пустым: он виден в списке вкладок и при свайпе.
