@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8"><title>Тяжёлая страница</title></head>
+<body><script>
+// Похоже на ленту новостей: много блоков и много мелких запросов.
+for (let i = 0; i < 3000; i++) {
+  const card = document.createElement('div');
+  card.className = 'card item-' + i;
+  card.innerHTML = '<h3>Заголовок ' + i + '</h3><p>Текст карточки</p>';
+  document.body.append(card);
+}
+for (let i = 0; i < 120; i++) {
+  const image = new Image(16, 16);
+  image.src = 'dot.svg?' + i;
+  document.body.append(image);
+}
+</script></body></html>

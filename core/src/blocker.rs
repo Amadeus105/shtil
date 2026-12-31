@@ -7,6 +7,7 @@
 use crate::address::{host, site};
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::fmt::Write;
 
 const IMAGE: u16 = 1;
 const STYLE: u16 = 1 << 1;
@@ -290,15 +291,30 @@ fn plain(list: &[String]) -> bool {
 }
 
 /// Готовит списки для WebKit отдельно от состояния браузера, поэтому годится для фонового потока.
-/// Возвращает строки: каждая — JSON одного `WKContentRuleList`.
-pub fn compile(lists: &str, limit: usize) -> Value {
-    let blocker = Blocker::parse(lists);
-    let chunks: Vec<String> = blocker
-        .webkit_rules(&[], limit)
-        .iter()
-        .map(Value::to_string)
-        .collect();
-    json!({ "rules": blocker.len(), "skipped": blocker.skipped(), "chunks": chunks })
+///
+/// Первая строка ответа — сводка, каждая следующая — JSON одного `WKContentRuleList`.
+/// Правила пишутся сразу в текст: дерево `Value` на сотню тысяч правил заняло бы почти гигабайт,
+/// и iPhone закрыл бы приложение.
+pub fn compile(lists: &str, limit: usize) -> String {
+    let blocker = Blocker::read(lists);
+    let mut out = json!({ "rules": blocker.len(), "skipped": blocker.skipped() }).to_string();
+    let tail = blocker.exceptions(&[]);
+    let room = limit.saturating_sub(tail.len()).max(1);
+    let mut rules = blocker.rules().peekable();
+    while rules.peek().is_some() {
+        out.push('\n');
+        let mut before = '[';
+        for rule in rules.by_ref().take(room) {
+            out.push(before);
+            write!(out, "{rule}").expect("запись в память");
+            before = ',';
+        }
+        for rule in &tail {
+            write!(out, ",{rule}").expect("запись в память");
+        }
+        out.push(']');
+    }
+    out
 }
 
 /// WebKit не принимает `if-domain` и `unless-domain` вместе, приоритет у первого.
@@ -313,6 +329,18 @@ fn domains(trigger: &mut Value, on: &[String], not_on: &[String]) {
 
 impl Blocker {
     pub fn parse(text: &str) -> Blocker {
+        let mut out = Self::read(text);
+        for (i, rule) in out.block.iter().enumerate() {
+            match rule.index_host() {
+                Some(host) => out.by_host.entry(host.to_string()).or_default().push(i),
+                None => out.generic.push(i),
+            }
+        }
+        out
+    }
+
+    /// Только правила. Указатель по доменам нужен лишь для `check`.
+    fn read(text: &str) -> Blocker {
         let mut out = Blocker::default();
         let mut unhide: Vec<Hide> = vec![];
         for line in text.lines().map(str::trim) {
@@ -362,12 +390,6 @@ impl Blocker {
                 {
                     hide.not_on.extend(exception.on.iter().cloned());
                 }
-            }
-        }
-        for (i, rule) in out.block.iter().enumerate() {
-            match rule.index_host() {
-                Some(host) => out.by_host.entry(host.to_string()).or_default().push(i),
-                None => out.generic.push(i),
             }
         }
         out
@@ -429,6 +451,16 @@ impl Blocker {
     /// JSON-списки для `WKContentRuleListStore`, не больше `limit` правил в каждом.
     /// Исключения действуют только внутри своего списка, поэтому повторяются в каждом.
     pub fn webkit_rules(&self, trusted: &[String], limit: usize) -> Vec<Value> {
+        let tail = self.exceptions(trusted);
+        let rules: Vec<Value> = self.rules().collect();
+        let room = limit.saturating_sub(tail.len()).max(1);
+        rules
+            .chunks(room)
+            .map(|chunk| Value::Array(chunk.iter().chain(&tail).cloned().collect()))
+            .collect()
+    }
+
+    fn exceptions(&self, trusted: &[String]) -> Vec<Value> {
         let mut tail: Vec<Value> = self
             .allow
             .iter()
@@ -439,8 +471,11 @@ impl Blocker {
             domains(&mut trigger, trusted, &[]);
             tail.push(json!({ "trigger": trigger, "action": { "type": "ignore-previous-rules" } }));
         }
-        let mut rules: Vec<Value> = vec![];
-        for hide in &self.hide {
+        tail
+    }
+
+    fn rules(&self) -> impl Iterator<Item = Value> {
+        let hide = self.hide.iter().filter_map(|hide| {
             // `if-domain` и `unless-domain` вместе нельзя, такое правило лучше не применять нигде лишнего.
             let on: Vec<String> = hide
                 .on
@@ -449,18 +484,13 @@ impl Blocker {
                 .cloned()
                 .collect();
             if on.is_empty() && !hide.on.is_empty() || !plain(&on) || !plain(&hide.not_on) {
-                continue;
+                return None;
             }
             let mut trigger = json!({ "url-filter": ".*" });
             domains(&mut trigger, &on, &hide.not_on);
-            rules.push(json!({ "trigger": trigger, "action": { "type": "css-display-none", "selector": hide.selector } }));
-        }
-        rules.extend(self.block.iter().flat_map(|r| r.webkit("block")));
-        let room = limit.saturating_sub(tail.len()).max(1);
-        rules
-            .chunks(room)
-            .map(|chunk| Value::Array(chunk.iter().chain(&tail).cloned().collect()))
-            .collect()
+            Some(json!({ "trigger": trigger, "action": { "type": "css-display-none", "selector": hide.selector } }))
+        });
+        hide.chain(self.block.iter().flat_map(|r| r.webkit("block")))
     }
 }
 
@@ -583,9 +613,25 @@ mod tests {
     fn webkit_gets_only_plain_domains() {
         let text = "google.*##.a\n||a.net^$domain=google.*\n||ok.net^$script,domain=b.com";
         let compiled = compile(text, 100);
-        let chunk: Value = serde_json::from_str(compiled["chunks"][0].as_str().unwrap()).unwrap();
+        let chunk: Value = serde_json::from_str(compiled.lines().nth(1).unwrap()).unwrap();
         assert_eq!(chunk.as_array().unwrap().len(), 1);
-        assert_eq!(compile("! пусто", 100)["chunks"], json!([]));
+        assert_eq!(compile("! пусто", 100).lines().count(), 1);
+    }
+
+    /// Быстрый путь для iPhone обязан давать те же правила, что и обычный.
+    #[test]
+    fn compiled_text_equals_the_rules() {
+        let text = "##.a\nb.com##.b\n||a.net^$script\n||b.net^\n||c.net^$image\n@@||a.net/ok\n/x/$redirect=y";
+        for limit in [1, 3, 4, 100] {
+            let compiled = compile(text, limit);
+            let mut lines = compiled.lines();
+            let summary: Value = serde_json::from_str(lines.next().unwrap()).unwrap();
+            let blocker = Blocker::parse(text);
+            assert_eq!(summary["rules"], blocker.len());
+            assert_eq!(summary["skipped"], blocker.skipped());
+            let lists: Vec<Value> = lines.map(|l| serde_json::from_str(l).unwrap()).collect();
+            assert_eq!(lists, blocker.webkit_rules(&[], limit), "{limit}");
+        }
     }
 
     #[test]

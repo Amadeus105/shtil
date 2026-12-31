@@ -281,18 +281,94 @@ final class ShtilTests: XCTestCase {
         }
     }
 
-    /// WebKit отвергает весь список из-за одного плохого выражения, поэтому проверяем настоящие.
-    func testRealListsCompile() async throws {
-        for name in ["easylist", "ruadlist"] {
-            let (data, response) = try await URLSession.shared.data(from: URL(string: "\(server)/lists/\(name).txt")!)
-            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw XCTSkip("Список \(name) не скачался") }
-            let compiled = try Core.compile(String(decoding: data, as: UTF8.self))
-            XCTAssertGreaterThan(compiled.rules, 10_000)
-            for (index, chunk) in compiled.chunks.enumerated() {
-                let list = await Shield.build("\(name)-\(index)", chunk)
-                XCTAssertNotNil(list, "\(name), часть \(index)")
-                await Shield.remove("\(name)-\(index)")
+    func testShieldSwitches() {
+        let settings = UserDefaults.standard
+        defer { for name in ["trackers", "cookies"] { settings.removeObject(forKey: "shield.\(name).on") } }
+        let model = BrowserModel(folder: folder, live: false)
+        XCTAssertEqual(model.groups, [.ads, .trackers, .cookies])
+        model.setShield(.cookies, false)
+        XCTAssertEqual(model.groups, [.ads, .trackers])
+        model.setShield(.ads, false)
+        XCTAssertEqual(model.groups, [.trackers])
+        XCTAssertTrue(model.isShielded("a.example"))
+        model.setTrusted("a.example", true)
+        XCTAssertFalse(model.isShielded("a.example"))
+        XCTAssertEqual(BrowserModel(folder: folder, live: false).shield.chosen, [.trackers], "выбор должен сохраниться")
+    }
+
+    /// Сколько памяти занимает приложение, в мегабайтах. По этому числу iPhone решает, кого закрыть.
+    private nonisolated static func footprint() -> Double {
+        var info = task_vm_info_data_t()
+        var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
+        let result = withUnsafeMutablePointer(to: &info) { pointer in
+            pointer.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+                task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
             }
         }
+        return result == KERN_SUCCESS ? Double(info.phys_footprint) / 1_048_576 : 0
+    }
+
+    private func loadTime(_ lists: [WKContentRuleList]) async throws -> Double {
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        for list in lists { configuration.userContentController.add(list) }
+        let web = WKWebView(frame: CGRect(x: 0, y: 0, width: 390, height: 700), configuration: configuration)
+        web.load(URLRequest(url: URL(string: "\(server)/heavy.html")!))
+        try await wait("тяжёлая страница") { !web.isLoading && web.title == "Тяжёлая страница" }
+        let script = "performance.timing.loadEventEnd - performance.timing.navigationStart"
+        let time = try await web.evaluateJavaScript(script) as? Double
+        return try XCTUnwrap(time)
+    }
+
+    /// WebKit отвергает весь список из-за одного плохого выражения, поэтому проверяем настоящие.
+    /// Заодно меряем, во что защита обходится телефону: числа печатаются в журнал сборки.
+    func testRealListsAreAcceptedAndLight() async throws {
+        let clock = ContinuousClock()
+        var built: [WKContentRuleList] = []
+        var names: [String] = []
+        for name in ["easylist", "ruadlist", "easyprivacy", "cookies"] {
+            let (data, response) = try await URLSession.shared.data(from: URL(string: "\(server)/lists/\(name).txt")!)
+            guard (response as? HTTPURLResponse)?.statusCode == 200 else { throw XCTSkip("Список \(name) не скачался") }
+            let text = String(decoding: data, as: UTF8.self)
+            let before = Self.footprint()
+            let watcher = Task.detached {
+                var peak = 0.0
+                while !Task.isCancelled {
+                    peak = max(peak, Self.footprint())
+                    try? await Task.sleep(for: .milliseconds(10))
+                }
+                return peak
+            }
+            let start = clock.now
+            let compiled = try await Task.detached { try Core.compile(text) }.value
+            let core = clock.now - start
+            XCTAssertGreaterThan(compiled.rules, 10_000)
+            for (index, chunk) in compiled.chunks.enumerated() {
+                let list = await Shield.build("test-\(name)-\(index)", chunk)
+                XCTAssertNotNil(list, "\(name), часть \(index)")
+                if let list { built.append(list) }
+                names.append("test-\(name)-\(index)")
+            }
+            let total = clock.now - start
+            watcher.cancel()
+            let peak = await watcher.value
+            print("TEST замер: \(name), правил \(compiled.rules), частей \(compiled.chunks.count), ядро \(core), всего \(total), память \(Int(before)) → пик \(Int(peak)) МБ")
+        }
+
+        let start = clock.now
+        for name in names { _ = await Shield.find(name) }
+        print("TEST замер: найти готовые списки при запуске, \(names.count) шт. за \(clock.now - start)")
+
+        var plain: [Double] = []
+        var guarded: [Double] = []
+        _ = try await loadTime([])
+        for _ in 0..<7 {
+            plain.append(try await loadTime([]))
+            guarded.append(try await loadTime(built))
+        }
+        let (without, with) = (plain.sorted()[3], guarded.sorted()[3])
+        print("TEST замер: тяжёлая страница, без защиты \(Int(without)) мс, со всеми списками \(Int(with)) мс")
+        XCTAssertLessThan(with, without + 700, "защита слишком тормозит страницы")
+        for name in names { await Shield.remove(name) }
     }
 }

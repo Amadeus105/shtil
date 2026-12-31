@@ -17,27 +17,46 @@ final class Core {
         }
     }
 
-    struct Compiled: Decodable {
-        let rules: Int
-        let skipped: Int
-        let chunks: [String]
+    struct Compiled {
+        fileprivate struct Summary: Decodable {
+            var rules = 0
+            var skipped = 0
+        }
+
+        fileprivate var summary = Summary()
+        fileprivate var parts: [Data] = []
+
+        var rules: Int { summary.rules }
+        var skipped: Int { summary.skipped }
+        /// Списки занимают десятки мегабайт, поэтому в строку превращается только тот, что нужен сейчас.
+        var chunks: LazyMapSequence<[Data], String> { parts.lazy.map { String(decoding: $0, as: UTF8.self) } }
     }
 
     /// Готовит списки фильтров для WebKit. Состояния не трогает, поэтому годится для фона.
     static func compile(_ lists: String, limit: Int = 30_000) throws -> Compiled {
         let input = Data(lists.utf8)
-        guard !input.isEmpty else { return Compiled(rules: 0, skipped: 0, chunks: []) }
+        guard !input.isEmpty else { return Compiled() }
         let output = input.withUnsafeBytes { bytes in
             take(shtil_compile(bytes.bindMemory(to: UInt8.self).baseAddress, bytes.count, limit))
         }
-        return try JSONDecoder().decode(Compiled.self, from: output)
+        // Первая строка — сводка, дальше по списку на строку.
+        var parts: [Data] = []
+        var start = output.startIndex
+        while start < output.endIndex {
+            let end = output.range(of: Data([10]), in: start..<output.endIndex)?.lowerBound ?? output.endIndex
+            parts.append(output[start..<end])
+            start = min(end + 1, output.endIndex)
+        }
+        guard let first = parts.first else { return Compiled() }
+        return Compiled(summary: try JSONDecoder().decode(Compiled.Summary.self, from: first), parts: Array(parts.dropFirst()))
     }
 
     private static func take(_ reply: UnsafeMutablePointer<UInt8>?) -> Data {
         guard let reply else { return Data() }
         var size = 0
         for index in 0..<4 { size |= Int(reply[index]) << (index * 8) }
-        defer { shtil_dealloc(reply, size + 4) }
-        return Data(bytes: reply + 4, count: size)
+        // Без копии: ответ бывает в десятки мегабайт.
+        let length = size
+        return Data(bytesNoCopy: reply + 4, count: length, deallocator: .custom { _, _ in shtil_dealloc(reply, length + 4) })
     }
 }

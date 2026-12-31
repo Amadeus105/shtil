@@ -44,7 +44,7 @@ struct BarView: View {
                     Image(systemName: "lock.open.fill").font(.footnote).foregroundStyle(.red).accessibilityLabel("Без шифрования")
                 }
                 Text(page?.site ?? tab.host).fontWeight(.semibold).lineLimit(1).truncationMode(.head)
-                if !compact, model.snapshot.shield, !model.isTrusted(tab.host) {
+                if !compact, model.isShielded(tab.host) {
                     Image(systemName: "shield").font(.footnote).foregroundStyle(theme.soft)
                 }
             } else {

@@ -28,10 +28,10 @@ struct PageSheet: View {
                         Text(tab.title).font(.system(.title3, design: .rounded, weight: .bold)).lineLimit(3)
                         Text(tab.host).foregroundStyle(.secondary)
                     }
-                    Toggle(isOn: Binding { model.snapshot.shield && !model.isTrusted(tab.host) } set: { model.setTrusted(tab.host, !$0) }) {
-                        Text("Блокировать рекламу на этом сайте")
+                    Toggle(isOn: Binding { model.isShielded(tab.host) } set: { model.setTrusted(tab.host, !$0) }) {
+                        Text("Защита на этом сайте")
                     }
-                    .disabled(!model.snapshot.shield)
+                    .disabled(model.groups.isEmpty)
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible())], spacing: 8) {
                         tile("Режим чтения", "text.alignleft") { read(page) }.disabled(reading)
                         if let link = tab.link {
@@ -103,13 +103,21 @@ struct SettingsSheet: View {
     @AppStorage("tidyHours") private var tidyHours = 0
     @State private var clearing = false
 
+    private var packs: [Shield.Pack] { model.groups.compactMap { model.shield.packs[$0] } }
+
+    private func toggle(_ title: String, _ group: Shield.Group) -> some View {
+        Toggle(title, isOn: Binding { model.groups.contains(group) } set: { model.setShield(group, $0) })
+    }
+
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    Toggle("Блокировать рекламу", isOn: Binding { model.snapshot.shield } set: { model.setShield($0) })
+                    toggle("Блокировать рекламу", .ads)
+                    toggle("Блокировать слежку", .trackers)
+                    toggle("Скрывать окна про cookies", .cookies)
                     Button {
-                        Task { await model.shield.update() }
+                        Task { await model.shield.update(Shield.Group.allCases.filter(model.groups.contains)) }
                     } label: {
                         HStack {
                             Text("Обновить списки")
@@ -117,13 +125,14 @@ struct SettingsSheet: View {
                             if model.shield.isUpdating { ProgressView() }
                         }
                     }
-                    .disabled(model.shield.isUpdating)
+                    .disabled(model.shield.isUpdating || model.groups.isEmpty)
                 } header: {
                     Text("Защита")
                 } footer: {
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("Правил: \(model.shield.rules.formatted()). Списки EasyList и RU AdList скачиваются с их сайтов раз в четыре дня.")
-                        if let date = model.shield.updated { Text("Обновлено \(date.formatted(date: .abbreviated, time: .shortened)).") }
+                        Text("Правил: \(packs.map(\.rules).reduce(0, +).formatted()). Списки EasyList, RU AdList, EasyPrivacy и Fanboy обновляются раз в несколько дней.")
+                        Text("Если сайт сломался или не прокручивается, выключите защиту для него: «⋯» внизу экрана.")
+                        if let date = packs.compactMap(\.updated).min() { Text("Обновлено \(date.formatted(date: .abbreviated, time: .shortened)).") }
                         if let problem = model.shield.problem { Text(problem).foregroundStyle(.red) }
                     }
                 }

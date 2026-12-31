@@ -79,7 +79,7 @@ final class BrowserModel {
             HTTPCookieStorage.shared.removeCookies(since: .distantPast)
         }
         shield.changed = { [weak self] in self?.applyShield() }
-        shield.start()
+        shield.start(ads: snapshot.shield)
     }
 
     // MARK: Ядро
@@ -373,16 +373,22 @@ final class BrowserModel {
         return host.hasPrefix("www.") ? String(host.dropFirst(4)) : host
     }
 
-    func applyShield(to page: Page, for url: URL?) {
-        shield.apply(to: page.content, on: snapshot.shield && !isTrusted(Self.host(of: url)))
+    /// Что сейчас включено: реклама, слежка, окна про cookies.
+    var groups: Set<Shield.Group> { snapshot.shield ? shield.chosen.union([.ads]) : shield.chosen }
+
+    /// Работает ли защита на сайте.
+    func isShielded(_ host: String) -> Bool { !groups.isEmpty && !isTrusted(host) }
+
+    func applyShield(to content: WKUserContentController, for url: URL?) {
+        shield.apply(isTrusted(Self.host(of: url)) ? [] : groups, to: content)
     }
 
     private func applyShield() {
-        for page in pages.values { applyShield(to: page, for: page.webView.url) }
+        for page in pages.values { applyShield(to: page.content, for: page.webView.url) }
     }
 
-    func setShield(_ on: Bool) {
-        run("shield", ["on": on])
+    func setShield(_ group: Shield.Group, _ on: Bool) {
+        if group == .ads { run("shield", ["on": on]) } else { shield.choose(group, on) }
         applyShield()
         activePage?.webView.reload()
     }

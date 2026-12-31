@@ -153,7 +153,7 @@ final class Page: NSObject {
 
     func start(_ url: URL, state: Data?) {
         if let state {
-            model?.applyShield(to: self, for: url)
+            model?.applyShield(to: content, for: url)
             committed = url
             webView.interactionState = state
             if webView.url != nil { return }
@@ -202,7 +202,7 @@ extension Page: WKNavigationDelegate {
             if action.targetFrame?.isMainFrame == true {
                 failure = nil
                 wanted = url
-                model?.applyShield(to: self, for: url)
+                model?.applyShield(to: content, for: url)
             }
             return .allow
         }
@@ -360,7 +360,7 @@ final class GlanceController: UIViewController {
 
     init(url: URL, store: WKWebsiteDataStore, model: BrowserModel) {
         let configuration = Page.configuration(store)
-        model.shield.apply(to: configuration.userContentController, on: model.snapshot.shield && !model.isTrusted(BrowserModel.host(of: url)))
+        model.applyShield(to: configuration.userContentController, for: url)
         web = WKWebView(frame: .zero, configuration: configuration)
         super.init(nibName: nil, bundle: nil)
         preferredContentSize = CGSize(width: 390, height: 640)

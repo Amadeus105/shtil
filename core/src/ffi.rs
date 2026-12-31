@@ -46,13 +46,14 @@ pub unsafe extern "C" fn shtil_call(browser: *mut Browser, ptr: *const u8, len: 
 }
 
 /// Превращает списки фильтров (текст в UTF-8) в JSON для WebKit. Состояния не трогает.
+/// Ответ — не один JSON, а строки: сводка, затем по списку правил на строку.
 ///
 /// # Safety
 /// `ptr` указывает на `len` байт. Можно вызывать из любого потока.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn shtil_compile(ptr: *const u8, len: usize, limit: usize) -> *mut u8 {
     let text = String::from_utf8_lossy(unsafe { std::slice::from_raw_parts(ptr, len) });
-    reply(&crate::blocker::compile(&text, limit).to_string())
+    reply(&crate::blocker::compile(&text, limit))
 }
 
 fn reply(text: &str) -> *mut u8 {

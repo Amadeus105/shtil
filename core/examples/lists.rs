@@ -10,19 +10,11 @@ fn main() {
         .expect("список в UTF-8");
     let start = Instant::now();
     let out = shtil::blocker::compile(&text, 30_000);
-    let chunks: Vec<&str> = out["chunks"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter_map(|c| c.as_str())
-        .collect();
-    let bytes: usize = chunks.iter().map(|c| c.len()).sum();
     println!(
-        "правил {}, пропущено {}, частей {}, {} КБ, {:?}",
-        out["rules"],
-        out["skipped"],
-        chunks.len(),
-        bytes / 1024,
+        "{}, частей {}, {} КБ, {:?}",
+        out.lines().next().unwrap_or_default(),
+        out.lines().count() - 1,
+        out.len() / 1024,
         start.elapsed()
     );
     let blocker = shtil::blocker::Blocker::parse(&text);
