@@ -29,7 +29,12 @@ jobs:
       - run: cargo test --locked
 
   ios:
-    name: Приложение
+    name: Приложение (${{ matrix.suite }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # Тесты экранов долгие, поэтому идут отдельно от остальных.
+        suite: [ShtilTests, ShtilUITests]
     # Минуты macOS дорогие: не тратим их, если сломано ядро.
     needs: core
     runs-on: macos-26
@@ -58,6 +63,7 @@ jobs:
         working-directory: ios
         run: xcodegen generate
       - name: Приложение для iPhone без подписи
+        if: ${{ matrix.suite == 'ShtilTests' }}
         working-directory: ios
         run: |
           set -o pipefail
@@ -67,6 +73,7 @@ jobs:
           cp -R build/Build/Products/Release-iphoneos/Shtil.app out/Payload/
           (cd out && zip -qry Super.ipa Payload && rm -rf Payload)
       - uses: actions/upload-artifact@v7
+        if: ${{ matrix.suite == 'ShtilTests' }}
         with:
           name: Super-ipa
           path: ios/out/Super.ipa
@@ -81,29 +88,28 @@ jobs:
           get easyprivacy https://easylist.to/easylist/easyprivacy.txt
           get cookies https://secure.fanboy.co.nz/fanboy-cookiemonster.txt
           nohup python3 -m http.server 8123 --bind 0.0.0.0 > /dev/null 2>&1 &
-      - name: Тесты и снимки экранов
+      - name: Тесты
         working-directory: ios
         run: |
           set -o pipefail
-          xcodebuild test -project Shtil.xcodeproj -scheme Shtil \
+          xcodebuild test -project Shtil.xcodeproj -scheme Shtil -only-testing:${{ matrix.suite }} \
             -destination 'platform=iOS Simulator,name=iPhone 17,OS=latest' \
-            -derivedDataPath build-tests -resultBundlePath Shtil.xcresult | tee test.log | grep -E "error:|Test Case.*(passed|failed|skipped)|TEST"
+            -derivedDataPath build-tests -resultBundlePath Shtil.xcresult | tee test.log | grep -E "error:|Test Case.*(passed|failed|skipped|measured)|TEST"
       - name: Достать снимки
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.suite == 'ShtilUITests' }}
         working-directory: ios
         run: |
           xcrun xcresulttool export attachments --path Shtil.xcresult --output-path screens || true
           python3 screens.py
       - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.suite == 'ShtilUITests' }}
         with:
           path: ios/screens.html
           archive: false
       - uses: actions/upload-artifact@v7
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.suite == 'ShtilUITests' }}
         with:
           name: screens
           path: |
             ios/screens
             ios/test.log
-            ios/build.log

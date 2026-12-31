@@ -303,7 +303,8 @@ final class BrowserModel {
         run("title", ["tab": page.id, "title": title])
     }
 
-    func snap() {
+    /// `retries`: WebKit иногда не отдаёт снимок, если страница только появилась на экране.
+    func snap(retries: Int = 3) {
         guard let page = activePage, page.webView.window != nil, page.webView.bounds.width > 0 else { return }
         page.isStale = false
         // Снимок виден доли секунды или в уменьшенном виде, полный размер только занимал бы память.
@@ -311,7 +312,15 @@ final class BrowserModel {
         configuration.snapshotWidth = NSNumber(value: Double(page.webView.bounds.width) * 2 / 3)
         page.webView.takeSnapshot(with: configuration) { [weak self] image, _ in
             MainActor.assumeIsolated {
-                if let self, let image, self.pages[page.id] === page { self.shots[page.id] = image }
+                guard let self, self.pages[page.id] === page else { return }
+                if let image {
+                    self.shots[page.id] = image
+                } else if retries > 0 {
+                    Task {
+                        try? await Task.sleep(for: .milliseconds(300))
+                        if self.activePage === page { self.snap(retries: retries - 1) }
+                    }
+                }
             }
         }
     }

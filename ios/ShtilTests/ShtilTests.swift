@@ -217,6 +217,7 @@ final class ShtilTests: XCTestCase {
             let tab = try XCTUnwrap(model.active?.id)
             let web = try XCTUnwrap(model.activePage).webView
             window.addSubview(web)
+            try await wait("загрузка \(attempt)") { !web.isLoading && web.title == "Рюкзак на один день" }
             try await wait("снимок \(attempt)") { model.shots[tab] != nil }
             let shot = try XCTUnwrap(model.shots[tab]?.cgImage)
             // Шапка страницы тёмно-зелёная, #33564f.

@@ -118,6 +118,39 @@ final class ScreensTests: XCTestCase {
         XCTAssertEqual(missed, [], "нажатие потерялось")
     }
 
+    /// Страница просто открыта, никто её не трогает: процессор должен отдыхать. Числа печатаются в журнал.
+    private func measureRest() {
+        let options = XCTMeasureOptions()
+        options.iterationCount = 2
+        measure(metrics: [XCTCPUMetric(application: app)], options: options) { Thread.sleep(forTimeInterval: 5) }
+    }
+
+    private func openPage() {
+        XCTAssertTrue(app.buttons["address"].waitForExistence(timeout: 20))
+        app.buttons["address"].tap()
+        open("localhost:8123/gory.html")
+        XCTAssertTrue(app.webViews.links["Рюкзак на один день"].waitForExistence(timeout: 20))
+    }
+
+    func testRestWithPage() {
+        openPage()
+        measureRest()
+    }
+
+    func testRestAfterGlance() {
+        openPage()
+        app.webViews.links["Рюкзак на один день"].press(forDuration: 1.2)
+        let glance = app.buttons["Открыть вкладкой"]
+        XCTAssertTrue(glance.waitForExistence(timeout: 10))
+        for _ in 0..<3 where glance.exists {
+            Thread.sleep(forTimeInterval: 1)
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.02, dy: 0.5)).tap()
+            _ = glance.waitForNonExistence(timeout: 6)
+        }
+        XCTAssertFalse(glance.exists)
+        measureRest()
+    }
+
     /// После выхода из приложения открываются обычные вкладки, а приватные ждут владельца.
     func testPrivateLock() {
         XCTAssertTrue(app.buttons["side"].waitForExistence(timeout: 20))
